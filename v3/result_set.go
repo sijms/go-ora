@@ -183,8 +183,8 @@ var columnTypeMetadataByType = map[uint16]columnTypeBase{
 	types.VECTOR:           {databaseTypeName: "VECTOR", lengthKind: columnLengthUnbounded},
 	types.TimeStampDTY:     {databaseTypeName: "TIMESTAMP", scanType: types.TyTime},
 	types.TimeStampTZ_DTY:  {databaseTypeName: "TIMESTAMP WITH TIME ZONE", scanType: types.TyTime},
-	types.INTERVALYM_DTY:   {databaseTypeName: "INTERVAL YEAR TO MONTH", scanType: types.TyTime},
-	types.INTERVALDS_DTY:   {databaseTypeName: "INTERVAL DAY TO SECOND", scanType: types.TyTime},
+	types.INTERVALYM_DTY:   {databaseTypeName: "INTERVAL YEAR TO MONTH", scanType: types.TyString},
+	types.INTERVALDS_DTY:   {databaseTypeName: "INTERVAL DAY TO SECOND", scanType: types.TyString},
 	types.TimeTZ:           {databaseTypeName: "TIME WITH TIME ZONE"},
 	types.TIMESTAMP:        {databaseTypeName: "TIMESTAMP", scanType: types.TyTime},
 	types.TIMESTAMPTZ:      {databaseTypeName: "TIMESTAMP WITH TIME ZONE", scanType: types.TyTime},
@@ -308,16 +308,18 @@ func metadataScanType(col *ParameterInfo, dataType uint16, scanType reflect.Type
 		}
 		return reflect.TypeOf((*types.Json)(nil))
 	case types.VECTOR:
-		if inlineLobColumn(col, dataType) {
-			return types.TyBytes
-		}
 		if automaticLobColumn(col) {
+			if col.VectorFlag&2 == 2 {
+				return reflect.TypeOf(types.SparseVector{})
+			}
 			switch col.VectorFormat {
 			case 2:
 				return reflect.TypeOf((*[]float32)(nil)).Elem()
 			case 3:
 				return reflect.TypeOf((*[]float64)(nil)).Elem()
 			case 4:
+				return reflect.TypeOf((*[]int8)(nil)).Elem()
+			case 5:
 				return types.TyBytes
 			default:
 				return nil
@@ -342,7 +344,7 @@ func inlineLobColumn(col *ParameterInfo, dataType uint16) bool {
 	case types.LongVarChar:
 		return dataType == types.OCIClobLocator
 	case types.LongRaw:
-		return dataType == types.OCIBlobLocator || dataType == types.VECTOR || dataType == types.JSON
+		return dataType == types.OCIBlobLocator || dataType == types.JSON
 	}
 	return false
 }

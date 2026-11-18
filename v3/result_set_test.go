@@ -286,8 +286,8 @@ func TestColumnTypeScanType(t *testing.T) {
 		{"date", metadataColumn(types.DATE), types.TyTime},
 		{"timestamp", metadataColumn(types.TIMESTAMP), types.TyTime},
 		{"timestamp_ltz_alias", metadataColumn(types.TimeStampLTZ), types.TyTime},
-		{"interval_ym", metadataColumn(types.INTERVALYM_DTY), types.TyTime},
-		{"interval_ds", metadataColumn(types.INTERVALDS_DTY), types.TyTime},
+		{"interval_ym", metadataColumn(types.INTERVALYM_DTY), types.TyString},
+		{"interval_ds", metadataColumn(types.INTERVALDS_DTY), types.TyString},
 		{"alternate_interval_ym", metadataColumn(types.IntervalYM), nil},
 		{"alternate_interval_ds", metadataColumn(types.IntervalDS), nil},
 		{"raw", metadataColumn(types.RAW), types.TyBytes},
@@ -343,10 +343,11 @@ func TestColumnTypeScanType(t *testing.T) {
 		}(), types.TyBytes},
 		{"vector_inline", func() ParameterInfo {
 			col := metadataColumn(types.VECTOR)
-			col.DataType = types.LongRaw
+			col.VectorFormat = 2
 			col.lobFetch = configurations.INLINE
+			col.lobReadMode = configurations.LobReadMode_AUTO
 			return col
-		}(), types.TyBytes},
+		}(), reflect.TypeOf((*[]float32)(nil)).Elem()},
 		{"vector_float32_auto", func() ParameterInfo {
 			col := metadataColumn(types.VECTOR)
 			col.VectorFormat = 2
@@ -359,12 +360,25 @@ func TestColumnTypeScanType(t *testing.T) {
 			col.lobReadMode = configurations.LobReadMode_AUTO
 			return col
 		}(), reflect.TypeOf((*[]float64)(nil)).Elem()},
-		{"vector_bytes_auto", func() ParameterInfo {
+		{"vector_int8_auto", func() ParameterInfo {
 			col := metadataColumn(types.VECTOR)
 			col.VectorFormat = 4
 			col.lobReadMode = configurations.LobReadMode_AUTO
 			return col
+		}(), reflect.TypeOf((*[]int8)(nil)).Elem()},
+		{"vector_binary_auto", func() ParameterInfo {
+			col := metadataColumn(types.VECTOR)
+			col.VectorFormat = 5
+			col.lobReadMode = configurations.LobReadMode_AUTO
+			return col
 		}(), types.TyBytes},
+		{"vector_sparse_auto", func() ParameterInfo {
+			col := metadataColumn(types.VECTOR)
+			col.VectorFormat = 2
+			col.VectorFlag = 2
+			col.lobReadMode = configurations.LobReadMode_AUTO
+			return col
+		}(), reflect.TypeOf(types.SparseVector{})},
 		{"vector_unknown_auto", func() ParameterInfo {
 			col := metadataColumn(types.VECTOR)
 			col.VectorFormat = 9
@@ -431,7 +445,7 @@ func TestWriteDefinePreservesOriginalLobMetadata(t *testing.T) {
 		{"inline_clob", types.OCIClobLocator, 1, false, configurations.INLINE, configurations.LobReadMode_AUTO, types.LongVarChar, "CLOB", types.TyString},
 		{"inline_nclob", types.OCIClobLocator, 2, false, configurations.INLINE, configurations.LobReadMode_AUTO, types.LongVarChar, "NCLOB", types.TyString},
 		{"inline_blob", types.OCIBlobLocator, 0, false, configurations.INLINE, configurations.LobReadMode_AUTO, types.LongRaw, "BLOB", types.TyBytes},
-		{"inline_vector", types.VECTOR, 0, false, configurations.INLINE, configurations.LobReadMode_AUTO, types.LongRaw, "VECTOR", types.TyBytes},
+		{"inline_vector_stays_locator", types.VECTOR, 0, false, configurations.INLINE, configurations.LobReadMode_AUTO, types.VECTOR, "VECTOR", nil},
 		{"inline_json_wire", types.JSON, 0, false, configurations.INLINE, configurations.LobReadMode_AUTO, types.LongRaw, "JSON", types.TyBytes},
 		{"json_semantic_stays_locator", types.JSON, 0, true, configurations.INLINE, configurations.LobReadMode_AUTO, types.JSON, "JSON", reflect.TypeOf((*types.Json)(nil))},
 		{"stream_blob_auto", types.OCIBlobLocator, 0, false, configurations.STREAM, configurations.LobReadMode_AUTO, types.OCIBlobLocator, "BLOB", types.TyBytes},
@@ -1119,7 +1133,7 @@ func TestDecodePrimVectorFormats(t *testing.T) {
 	}{
 		{"float32", 2, []float32{1.5, -2.25}, []float32{1.5, -2.25}},
 		{"float64", 3, []float64{1.5, -2.25}, []float64{1.5, -2.25}},
-		{"bytes", 4, []byte{1, 2, 3}, []byte{1, 2, 3}},
+		{"int8", 4, []int8{1, -2, 3}, []int8{1, -2, 3}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

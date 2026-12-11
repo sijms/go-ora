@@ -588,6 +588,28 @@ func TestParameterLoadReadsLateJSONFlag(t *testing.T) {
 	}
 }
 
+func TestParameterLoadVectorIsNotJSON(t *testing.T) {
+	conn := testParameterConnection(configurations.STREAM, configurations.LobReadMode_AUTO)
+	col := loadParameterInfo(t, conn, parameterDescriptorSpec{
+		ttcVersion:   24,
+		dataType:     types.VECTOR,
+		udsFlags:     0x400,
+		vectorDim:    3,
+		vectorFormat: 4,
+		name:         "VECTOR_COL",
+	})
+	if col.IsJson {
+		t.Fatal("IsJson set from a VECTOR's 0x400 flag")
+	}
+	rs := metadataResultSet(*col)
+	if got := rs.ColumnTypeDatabaseTypeName(0); got != "VECTOR" {
+		t.Fatalf("DatabaseTypeName() = %q, want VECTOR", got)
+	}
+	if got, want := rs.ColumnTypeScanType(0), reflect.TypeOf((*[]int8)(nil)).Elem(); got != want {
+		t.Fatalf("ScanType() = %v, want %v", got, want)
+	}
+}
+
 func TestParameterLoadPreservesConstrainedNegativeScale(t *testing.T) {
 	conn := testParameterConnection(configurations.STREAM, configurations.LobReadMode_AUTO)
 	col := loadParameterInfo(t, conn, parameterDescriptorSpec{

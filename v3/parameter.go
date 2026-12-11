@@ -311,7 +311,8 @@ func (par *ParameterInfo) load(conn *Connection) error {
 	if err != nil {
 		return err
 	}
-	par.IsJson = (uds_flags & 0x500) > 0
+	// a VECTOR is described with 0x400 too, and is not JSON
+	par.IsJson = (uds_flags&0x500) > 0 && par.DataType != oraTypes.VECTOR
 	if session.TTCVersion < 17 {
 		return nil
 	}

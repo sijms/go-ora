@@ -19,14 +19,21 @@ func (pck *RedirectPacket) bytes() []byte {
 	return output
 }
 
-func newRedirectPacketFromData(packetData []byte) *RedirectPacket {
+func newRedirectPacketFromData(packetData []byte, sessionCtx *SessionContext) *RedirectPacket {
 	if len(packetData) < 10 {
 		return nil
 	}
+	var length uint32
+	if sessionCtx != nil && sessionCtx.handshakeComplete && sessionCtx.Version >= 315 {
+		length = binary.BigEndian.Uint32(packetData)
+	} else {
+		length = uint32(binary.BigEndian.Uint16(packetData))
+	}
 	pck := RedirectPacket{
 		Packet: Packet{
+			sessionCtx: sessionCtx,
 			dataOffset: 10,
-			length:     uint32(binary.BigEndian.Uint16(packetData)),
+			length:     length,
 			packetType: PacketType(packetData[4]),
 			flag:       packetData[5],
 		},

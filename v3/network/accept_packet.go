@@ -38,10 +38,10 @@ func newAcceptPacketFromData(packetData []byte, config *configurations.Connectio
 	if len(packetData) < 32 {
 		return nil
 	}
-	reconAddStart := binary.BigEndian.Uint16(packetData[28:])
-	reconAddLen := binary.BigEndian.Uint16(packetData[30:])
+	reconAddStart := int(binary.BigEndian.Uint16(packetData[28:]))
+	reconAddLen := int(binary.BigEndian.Uint16(packetData[30:]))
 	reconAdd := ""
-	if reconAddStart != 0 && reconAddLen != 0 && uint16(len(packetData)) > (reconAddStart+reconAddLen) {
+	if reconAddStart != 0 && reconAddLen != 0 && reconAddStart+reconAddLen <= len(packetData) {
 		reconAdd = string(packetData[reconAddStart:(reconAddStart + reconAddLen)])
 	}
 	// servers speaking TNS versions below 315 (e.g. Oracle 11g) send a 32-byte
@@ -81,22 +81,34 @@ func newAcceptPacketFromData(packetData []byte, config *configurations.Connectio
 	//this.m_FastAuthEnabled = (this.m_ACFL2 & TNSPacketOffsets.NSGENBFAT) != 0;
 	pck.sessionCtx.FastAuthEnabled = pck.sessionCtx.NegotiatedOptions2&0x10000000 != 0
 	pck.sessionCtx.EODDAFlagEnabled = pck.sessionCtx.NegotiatedOptions2&0x2000000 != 0
+	if int(pck.dataOffset) > len(packetData) {
+		return nil
+	}
 	pck.buffer = packetData[int(pck.dataOffset):]
-	if pck.sessionCtx.Version >= 319 && pck.length >= (45+16) {
+	if pck.sessionCtx.Version >= 319 && pck.length >= (45+16) && len(packetData) >= 45+16 {
 		pck.sessionCtx.UUID = packetData[45 : 45+16]
 	}
 	if pck.sessionCtx.Version >= 315 {
+		if len(packetData) < 40 {
+			return nil
+		}
 		pck.sessionCtx.SessionDataUnit = binary.BigEndian.Uint32(packetData[32:])
 		pck.sessionCtx.TransportDataUnit = binary.BigEndian.Uint32(packetData[36:])
 	}
 	if (pck.flag & 1) > 0 {
+		if pck.length < 16 || int(pck.length) > len(packetData) {
+			return nil
+		}
 		pck.length -= 16
-		pck.sessionCtx.SID = packetData[int(pck.length):]
+		pck.sessionCtx.SID = packetData[int(pck.length) : int(pck.length)+16]
 	}
 	if pck.sessionCtx.TransportDataUnit < pck.sessionCtx.SessionDataUnit {
 		pck.sessionCtx.SessionDataUnit = pck.sessionCtx.TransportDataUnit
 	}
-	if binary.BigEndian.Uint16(packetData[18:]) != uint16(len(pck.buffer)) {
+	if pck.sessionCtx.SessionDataUnit <= 64 || pck.sessionCtx.SessionDataUnit > maxTNSPacketLength {
+		return nil
+	}
+	if int(binary.BigEndian.Uint16(packetData[18:])) != len(pck.buffer) {
 		return nil
 	}
 	return &pck

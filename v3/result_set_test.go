@@ -627,6 +627,35 @@ func TestParameterLoadPreservesConstrainedNegativeScale(t *testing.T) {
 	}
 }
 
+func TestParameterLoadFloatTypeName(t *testing.T) {
+	cases := map[string]struct {
+		precision uint8
+		scale     int
+		want      string
+	}{
+		"float":           {126, -127, "FLOAT"},
+		"real":            {63, -127, "FLOAT"},
+		"float_1":         {1, -127, "FLOAT"},
+		"unconstrained":   {0, -127, "NUMBER"},
+		"precision_scale": {10, 2, "NUMBER"},
+		"negative_scale":  {10, -2, "NUMBER"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			conn := testParameterConnection(configurations.STREAM, configurations.LobReadMode_AUTO)
+			col := loadParameterInfo(t, conn, parameterDescriptorSpec{
+				dataType:  types.NUMBER,
+				precision: tc.precision,
+				scale:     tc.scale,
+				name:      "N",
+			})
+			if got := metadataResultSet(*col).ColumnTypeDatabaseTypeName(0); got != tc.want {
+				t.Fatalf("DatabaseTypeName() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestParameterLoadPreservesRawZeroPrecisionScale(t *testing.T) {
 	conn := testParameterConnection(configurations.STREAM, configurations.LobReadMode_AUTO)
 	col := loadParameterInfo(t, conn, parameterDescriptorSpec{

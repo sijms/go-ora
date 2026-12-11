@@ -232,6 +232,11 @@ func metadataForColumn(col *ParameterInfo) columnTypeMetadata {
 		if col.CharsetForm == 2 {
 			metadata.databaseTypeName = "NCLOB"
 		}
+	case types.NUMBER:
+		// FLOAT(p), REAL, and DOUBLE PRECISION are described as NUMBER with a binary precision and scale -127
+		if col.precisionScaleKnown && col.rawPrecision > 0 && col.rawScale == -127 {
+			metadata.databaseTypeName = "FLOAT"
+		}
 	}
 	if isUDTColumn(col, dataType) {
 		metadata.databaseTypeName = strings.ToUpper(col.TypeName)

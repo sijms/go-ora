@@ -31,6 +31,9 @@ var (
 )
 
 func fillWithRepeats(input []byte, v int) []byte {
+	if len(input) == 0 || v <= 0 {
+		return nil
+	}
 	output := append(make([]byte, 0, v), input...)
 	size := v - (len(input) % v)
 	if size != v {
@@ -38,9 +41,9 @@ func fillWithRepeats(input []byte, v int) []byte {
 			output = append(output, input...)
 			size -= len(input)
 		}
-	}
-	if size > 0 {
-		output = append(output, input[:size]...)
+		if size > 0 {
+			output = append(output, input[:size]...)
+		}
 	}
 	return output
 }
@@ -58,6 +61,9 @@ func convertToBigEndianUtf16(input []byte) []byte {
 }
 
 func produceHash(buff1, buff2, buff3 []byte, iter int) []byte {
+	if iter > maxWalletKdfIterations {
+		iter = maxWalletKdfIterations
+	}
 	hash := crypto.SHA1.New()
 	hash.Write(buff1)
 	hash.Write(buff2)
@@ -72,14 +78,26 @@ func produceHash(buff1, buff2, buff3 []byte, iter int) []byte {
 }
 
 func decrypt(algo walletAlgorithm, input []byte) ([]byte, error) {
+	if algo == nil {
+		return nil, errors.New("wallet decryption algorithm must not be nil")
+	}
 	blk := algo.getBlock()
+	if blk == nil {
+		return nil, errors.New("wallet decryption cipher block must not be nil")
+	}
 	iv := algo.getIV()
+	if len(iv) != blk.BlockSize() {
+		return nil, errors.New("invalid wallet decryption IV length")
+	}
+	if len(input) == 0 || len(input)%blk.BlockSize() != 0 {
+		return nil, errors.New("invalid wallet ciphertext length")
+	}
 	cbc := cipher.NewCBCDecrypter(blk, iv)
 	output := make([]byte, len(input))
 	cbc.CryptBlocks(output, input)
 	// remove padding
-	if int(output[len(output)-1]) <= blk.BlockSize() {
-		num := int(output[len(output)-1])
+	num := int(output[len(output)-1])
+	if num > 0 && num <= blk.BlockSize() && num <= len(output) {
 		padding := bytes.Repeat([]byte{uint8(num)}, num)
 		if bytes.Equal(output[len(output)-num:], padding) {
 			output = output[:len(output)-num]

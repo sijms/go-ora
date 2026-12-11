@@ -467,7 +467,7 @@ func ParseConfig(dsn string) (*ConnectionConfig, error) {
 			return nil, errors.New("you should specify server/service if you will use wallet")
 		}
 		if _, err = os.Stat(path.Join(walletPath, "ewallet.p12")); err == nil && len(walletPass) > 0 {
-			fileData, err := os.ReadFile(path.Join(walletPath, "ewallet.p12"))
+			fileData, err := readBoundedFile(path.Join(walletPath, "ewallet.p12"), maxWalletFileSize)
 			if err != nil {
 				return nil, err
 			}

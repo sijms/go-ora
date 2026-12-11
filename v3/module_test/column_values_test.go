@@ -12,7 +12,8 @@ import (
 
 // TestColumnValues reads the values v3 read wrong or not at all: an interval
 // as a date (#785), an XMLTYPE, a JSON value as text, past its prefetch, and
-// NULL, a declared VECTOR column of each format, and NUMBER's smallest value.
+// NULL, a CLOB, an NCLOB, and a BLOB with an IS JSON check, a declared VECTOR
+// column of each format, and NUMBER's smallest value.
 // VECTOR needs Oracle 23ai.
 func TestColumnValues(t *testing.T) {
 	db, err := newDbConnection()
@@ -37,7 +38,8 @@ func TestColumnValues(t *testing.T) {
 	err = exec(`CREATE TABLE GOORA_T_VALUES (
 		id NUMBER, ym INTERVAL YEAR TO MONTH, ds INTERVAL DAY(2) TO SECOND(9), x XMLTYPE, j JSON,
 		f32 VECTOR(3, FLOAT32), f64 VECTOR(2, FLOAT64), i8 VECTOR(3, INT8), bin VECTOR(16, BINARY),
-		sp VECTOR(5, FLOAT32, SPARSE), tiny NUMBER)`)
+		sp VECTOR(5, FLOAT32, SPARSE), tiny NUMBER, cj CLOB CHECK (cj IS JSON), ncj NCLOB CHECK (ncj IS JSON),
+		bj BLOB CHECK (bj IS JSON))`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +48,7 @@ func TestColumnValues(t *testing.T) {
 	}()
 	err = exec(`INSERT INTO GOORA_T_VALUES VALUES (1, INTERVAL '-2-3' YEAR TO MONTH,
 		INTERVAL '4 05:06:07.123456789' DAY(2) TO SECOND(9), XMLTYPE('<a>ü</a>'), JSON('{"b":[1,2.5,null],"a":"x"}'),
-		'[1,2.5,3]', '[0.1,-1e300]', '[1,-2,127]', '[255,0]', '[5,[1,3],[1.5,2.5]]', 1e-130)`,
+		'[1,2.5,3]', '[0.1,-1e300]', '[1,-2,127]', '[255,0]', '[5,[1,3],[1.5,2.5]]', 1e-130, '{"c":1}', N'{"n":"ü"}', UTL_RAW.CAST_TO_RAW('{"b":1}'))`,
 		"INSERT INTO GOORA_T_VALUES (id) VALUES (2)")
 	if err != nil {
 		t.Fatal(err)
@@ -65,6 +67,9 @@ func TestColumnValues(t *testing.T) {
 		"binary vector":    {"bin", []uint8{255, 0}},
 		"sparse vector":    {"sp", types.SparseVector{Dimensions: 5, Indices: []uint32{1, 3}, Values: []float32{1.5, 2.5}}},
 		"number's tiniest": {"tiny", "0." + strings.Repeat("0", 129) + "1"},
+		"json in a clob":   {"cj", `{"c":1}`},
+		"json in an nclob": {"ncj", `{"n":"ü"}`},
+		"json in a blob":   {"bj", []byte(`{"b":1}`)},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -83,6 +88,10 @@ func TestColumnValues(t *testing.T) {
 				}
 				if j, ok := value.(*types.Json); ok {
 					value = j.String()
+				}
+				// a NULL BLOB, read as a LONG RAW, is a nil []byte
+				if b, ok := value.([]byte); ok && b == nil {
+					value = nil
 				}
 				got = append(got, value)
 			}

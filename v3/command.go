@@ -250,8 +250,12 @@ func (stmt *defaultStmt) writeDefine() error {
 		if col.isLobType() {
 			num = 0
 			// temp.ContFlag |= 0x2000000
-			// JSON and VECTOR are prefetched as LOBs: a VECTOR redefined as a LONG RAW is not read
-			if stmt.connection.connOption.Lob == configurations.INLINE && !col.IsJson && col.DataType != oraTypes.OCIFileLocator &&
+			// JSON and VECTOR are prefetched as LOBs: a VECTOR redefined as a LONG RAW is not read.
+			// A CLOB or BLOB with an IS JSON check is redefined as any CLOB or BLOB is: prefetched,
+			// a CLOB's data follows a character set id this reader does not read, and a NULL BLOB
+			// is read as a locator
+			nativeJSON := col.IsJson && col.DataType == oraTypes.JSON
+			if stmt.connection.connOption.Lob == configurations.INLINE && !nativeJSON && col.DataType != oraTypes.OCIFileLocator &&
 				col.DataType != oraTypes.VECTOR {
 				num = 0x3FFFFFFF
 				// col.MaxCharLen = 0

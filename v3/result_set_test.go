@@ -444,6 +444,9 @@ func TestWriteDefinePreservesOriginalLobMetadata(t *testing.T) {
 	}{
 		{"inline_clob", types.OCIClobLocator, 1, false, configurations.INLINE, configurations.LobReadMode_AUTO, types.LongVarChar, "CLOB", types.TyString},
 		{"inline_nclob", types.OCIClobLocator, 2, false, configurations.INLINE, configurations.LobReadMode_AUTO, types.LongVarChar, "NCLOB", types.TyString},
+		{"inline_clob_is_json", types.OCIClobLocator, 1, true, configurations.INLINE, configurations.LobReadMode_AUTO, types.LongVarChar, "JSON", types.TyString},
+		{"inline_nclob_is_json", types.OCIClobLocator, 2, true, configurations.INLINE, configurations.LobReadMode_AUTO, types.LongVarChar, "JSON", types.TyString},
+		{"inline_blob_is_json", types.OCIBlobLocator, 0, true, configurations.INLINE, configurations.LobReadMode_AUTO, types.LongRaw, "JSON", types.TyBytes},
 		{"inline_blob", types.OCIBlobLocator, 0, false, configurations.INLINE, configurations.LobReadMode_AUTO, types.LongRaw, "BLOB", types.TyBytes},
 		{"inline_vector_stays_locator", types.VECTOR, 0, false, configurations.INLINE, configurations.LobReadMode_AUTO, types.VECTOR, "VECTOR", nil},
 		{"inline_json_wire", types.JSON, 0, false, configurations.INLINE, configurations.LobReadMode_AUTO, types.LongRaw, "JSON", types.TyBytes},

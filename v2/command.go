@@ -347,7 +347,9 @@ func NewStmt(text string, conn *Connection) *Stmt {
 			stmt._hasReturnClause = false
 			return stmt
 		}
-		stmt._hasReturnClause = sqlQueryReturnStatementRegexpAny.(*regexp.Regexp).MatchString(uCmdText)
+		// the regex can only match text holding both words; skip its backtracking for the common case
+		stmt._hasReturnClause = strings.Contains(uCmdText, "INTO") && strings.Contains(uCmdText, "RETURN") &&
+			sqlQueryReturnStatementRegexpAny.(*regexp.Regexp).MatchString(uCmdText)
 	}
 	return stmt
 }
@@ -663,8 +665,11 @@ func (stmt *defaultStmt) _fetch(resultSet *ResultSet) error {
 	// }()
 	session.ResetBuffer()
 	session.PutBytes(3, 5, 0)
-	session.PutInt(stmt.cursorID, 2, true, true)
-	session.PutInt(stmt._noOfRowsToFetch, 2, true, true)
+	// Both fields are UB4: with a cap of 2 a row count over 0xFFFF is sent as a
+	// length byte of 2 plus three bytes (ORA-03146). A cap of 4 sends the same
+	// bytes as before for values up to 0xFFFF.
+	session.PutInt(stmt.cursorID, 4, true, true)
+	session.PutInt(stmt._noOfRowsToFetch, 4, true, true)
 	err := session.Write()
 	if err != nil {
 		return err
@@ -712,6 +717,16 @@ func (stmt *defaultStmt) queryLobPrefetch(exeOp int, resultSet *ResultSet) error
 		return err
 	}
 	return stmt.read(resultSet)
+}
+
+// Return an ORA-1403 error for anything else than SELECT, for which it is an end-of-fetch
+// marker
+func (stmt *defaultStmt) noDataFoundError() error {
+	session := stmt.connection.session
+	if stmt.stmtType != SELECT && session.Summary != nil && session.Summary.RetCode == 1403 {
+		return session.GetError()
+	}
+	return nil
 }
 
 // read this is common read for stmt it read much information related to
@@ -1015,6 +1030,11 @@ func (stmt *defaultStmt) read(resultSet *ResultSet) (err error) {
 			if err != nil {
 				return err
 			}
+			if msg == 4 {
+				if err = stmt.noDataFoundError(); err != nil {
+					return err
+				}
+			}
 			if msg == 4 || msg == 9 {
 				loop = false
 			}
@@ -1242,6 +1262,9 @@ func (stmt *Stmt) ExecContext(ctx context.Context, args []driver.NamedValue) (dr
 		session := stmt.connection.session
 		if session.Summary != nil {
 			stmt.cursorID = session.Summary.CursorID
+		}
+		if err == nil {
+			err = stmt.noDataFoundError()
 		}
 	}
 	if err != nil {
@@ -1831,6 +1854,9 @@ func (stmt *Stmt) Exec(args []driver.Value) (driver.Result, error) {
 		if session.Summary != nil {
 			stmt.cursorID = session.Summary.CursorID
 		}
+		if err == nil {
+			err = stmt.noDataFoundError()
+		}
 	}
 	if err != nil {
 		if isBadConn(err) {
@@ -1946,6 +1972,9 @@ func (stmt *Stmt) Query_(namedArgs []driver.NamedValue) (*DataSet, error) {
 		session := stmt.connection.session
 		if session.Summary != nil {
 			stmt.cursorID = session.Summary.CursorID
+		}
+		if err == nil {
+			err = stmt.noDataFoundError()
 		}
 	}
 	if err != nil {

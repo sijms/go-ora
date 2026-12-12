@@ -97,6 +97,7 @@ type Connection struct {
 	State             ConnectionState
 	LogonMode         LogonMode
 	autoCommit        bool
+	inTransaction     bool
 	tracer            trace.Tracer
 	connOption        *configurations.ConnectionConfig
 	session           *network.Session
@@ -153,6 +154,7 @@ type ConnectionProperties struct {
 type OracleConnector struct {
 	drv           *OracleDriver
 	connectString string
+	config        *configurations.ConnectionConfig
 	dialer        configurations.DialerContext
 	tlsConfig     *tls.Config
 	kerberos      configurations.KerberosAuthInterface
@@ -163,13 +165,34 @@ func NewConnector(connString string) driver.Connector {
 	return &OracleConnector{connectString: connString, drv: NewDriver()}
 }
 
+// NewConnectorWithConfig creates a connector from a ConnectionConfig rather
+// than from a connection string, so settings that would otherwise have to be
+// spliced into a URL can be set as fields. The common case is credentials: a
+// password set on the config never needs to exist inside a connection string,
+// which is useful where that string may be logged or formatted into an error.
+//
+// RegisterConnConfig also takes a ConnectionConfig, but assigns it to the
+// package level driver, so every pool in the process shares it and the last
+// caller wins. This keeps the config on the connector, which lets one process
+// open several databases with different configurations.
+func NewConnectorWithConfig(config *configurations.ConnectionConfig) driver.Connector {
+	return &OracleConnector{config: config, drv: NewDriver()}
+}
+
 func (driver *OracleDriver) OpenConnector(connString string) (driver.Connector, error) {
 	// create hash from connection string
 	return &OracleConnector{drv: driver, connectString: connString}, nil
 }
 
 func (connector *OracleConnector) Connect(ctx context.Context) (driver.Conn, error) {
-	conn, err := NewConnection(connector.connectString, connector.drv.connOption)
+	// A config supplied to this connector takes precedence over the driver
+	// wide one from RegisterConnConfig. NewConnection ignores the config when
+	// connectString is set, which is what NewConnector produces.
+	config := connector.drv.connOption
+	if connector.config != nil {
+		config = connector.config
+	}
+	conn, err := NewConnection(connector.connectString, config)
 	if err != nil {
 		return nil, err
 	}
@@ -699,7 +722,7 @@ func (conn *Connection) OpenWithContext(ctx context.Context) error {
 		// if cookie based remove cookie and reconnect
 		tracer.Print("Bad connection")
 		tracer.Print("Remove cookie with key: ", conn.connectionCookie.cookieKey)
-		deleteCookie(conn)
+		refuseCookie(conn)
 		conn.connectionCookie = nil
 		if conn.session != nil {
 			conn.session.Disconnect()
@@ -801,7 +824,8 @@ func (conn *Connection) getDBTimeZone() error {
 func (conn *Connection) Begin() (driver.Tx, error) {
 	conn.tracer.Print("Begin transaction")
 	conn.autoCommit = false
-	return &Transaction{conn: conn, ctx: context.Background()}, nil
+	conn.inTransaction = true
+	return &Transaction{conn: conn}, nil
 }
 
 func (conn *Connection) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
@@ -813,7 +837,8 @@ func (conn *Connection) BeginTx(ctx context.Context, opts driver.TxOptions) (dri
 	}
 	conn.tracer.Print("Begin transaction with context")
 	conn.autoCommit = false
-	return &Transaction{conn: conn, ctx: ctx}, nil
+	conn.inTransaction = true
+	return &Transaction{conn: conn}, nil
 }
 
 // NewConnection create a new connection from databaseURL string or configuration
@@ -922,9 +947,16 @@ func (conn *Connection) Close() (err error) {
 	tracer.Print("Close")
 	// var err error = nil
 	if conn.session != nil {
-		err = conn.Logoff()
-		if err != nil {
-			tracer.Print("Logoff with error: ", err)
+		if conn.inTransaction && !conn.rollbackOnClose() {
+			// Oracle commits the open transaction of a session that logs off and rolls back the transaction of a
+			// session whose connection ends without a logoff, so a transaction not rolled back here is left to the
+			// server by closing the connection without a logoff.
+			tracer.Print("Close without logoff: the open transaction was not rolled back")
+		} else {
+			err = conn.Logoff()
+			if err != nil {
+				tracer.Print("Logoff with error: ", err)
+			}
 		}
 		conn.session.Disconnect()
 		conn.session = nil
@@ -1703,6 +1735,34 @@ func (conn *Connection) ProcessTCCResponse(msgCode uint8) error {
 
 func (conn *Connection) setBad() {
 	conn.bad = true
+}
+
+// endTransaction commits (0xE) or rolls back (0xF) the transaction open on the connection. When the call fails,
+// the transaction's state on the server is unknown: the connection is marked bad, so database/sql does not reuse
+// it and Close does not log off with the transaction open.
+func (conn *Connection) endTransaction(operationID uint8) error {
+	conn.autoCommit = true
+	conn.session.ResetBuffer()
+	err := (&simpleObject{connection: conn, operationID: operationID}).exec()
+	if err != nil {
+		conn.setBad()
+		return err
+	}
+	conn.inTransaction = false
+	return nil
+}
+
+// rollbackOnClose rolls back the transaction open on a connection being closed and reports whether it did. A
+// connection marked bad is not used: a reply read for the rollback could belong to an earlier call.
+func (conn *Connection) rollbackOnClose() bool {
+	if conn.bad || conn.State != Opened {
+		return false
+	}
+	if err := conn.endTransaction(0xF); err != nil {
+		conn.tracer.Print("Rollback on close with error: ", err)
+		return false
+	}
+	return true
 }
 
 // ResetSession decides responsible for resetting a connection. Part of a keepConnOnRollback condition to decide if to keep a transaction after rollback.

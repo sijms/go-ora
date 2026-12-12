@@ -404,6 +404,9 @@ func decodeObject(conn *Connection, parent *ParameterInfo, temporaryLobs *[][]by
 		}
 		switch objectType {
 		case 0x88:
+			if parent.cusType == nil {
+				return fmt.Errorf("cannot decode object value: missing type information for %q", parent.Name)
+			}
 			_ /*attribsLen*/, err := session.GetInt(2, true, true)
 			if err != nil {
 				return err
@@ -418,6 +421,9 @@ func decodeObject(conn *Connection, parent *ParameterInfo, temporaryLobs *[][]by
 				if err != nil {
 					return err
 				}
+			}
+			if itemsLen > 0 && len(parent.cusType.attribs) == 0 {
+				return fmt.Errorf("cannot decode object value: missing type information for %q", parent.Name)
 			}
 			pars := make([]ParameterInfo, 0, itemsLen)
 			for x := 0; x < itemsLen; x++ {
@@ -498,6 +504,9 @@ func decodeObject(conn *Connection, parent *ParameterInfo, temporaryLobs *[][]by
 				parent.oPrimValue = strValue
 			}
 		case 0x84:
+			if parent.cusType == nil {
+				return fmt.Errorf("cannot decode object value: missing type information for %q", parent.Name)
+			}
 			// pars := make([]ParameterInfo, 0, len(parent.cusType.attribs))
 			// collect all attributes in one list
 			// pars := getUDTAttributes(parent.cusType, reflect.Value{})
@@ -552,6 +561,9 @@ func decodeObject(conn *Connection, parent *ParameterInfo, temporaryLobs *[][]by
 			// parent.oPrimValue, _ = putUDTAttributes(parent.cusType, pars, 0)
 		}
 	} else {
+		if parent.cusType == nil {
+			return fmt.Errorf("cannot decode object value: missing type information for %q", parent.Name)
+		}
 		pars := make([]ParameterInfo, 0, 10)
 		for _, attrib := range parent.cusType.attribs {
 			attrib.Direction = parent.Direction

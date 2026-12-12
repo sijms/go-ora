@@ -713,12 +713,13 @@ func (session *Session) Write() error {
 	return nil
 }
 
-func (session *Session) processMarker() error {
-	var err error
-	// send reset connection
+// maxBreakResets bounds the reset markers answered while recovering from a break.
+const maxBreakResets = 8
+
+// sendReset sends a reset marker and resets the data integrity and encryption state.
+func (session *Session) sendReset() error {
 	session.resetWrite()
-	marker := newMarkerPacket(marker_type_reset, session.Context)
-	err = session.writePacket(marker)
+	err := session.writePacket(newMarkerPacket(marker_type_reset, session.Context))
 	if err != nil {
 		return err
 	}
@@ -734,9 +735,34 @@ func (session *Session) processMarker() error {
 			return err
 		}
 	}
-	_, err = session.readPacket()
+	return nil
+}
+
+func (session *Session) processMarker() error {
+	err := session.sendReset()
 	if err != nil {
 		return err
+	}
+	// After a break sent by the client, the server can answer the client's reset
+	// with another reset marker (array DML interrupted on 19c and later) and
+	// sends the call's response only after that reset is answered too.
+	for answered := 0; ; answered++ {
+		var pck PacketInterface
+		pck, err = session.readPacket()
+		if err != nil {
+			return err
+		}
+		marker, ok := pck.(*MarkerPacket)
+		if !ok || !session.IsBreak() {
+			break
+		}
+		if marker.markerType != marker_type_reset || answered == maxBreakResets {
+			return fmt.Errorf("break recovery: received marker type %d after sending %d resets", marker.markerType, answered+1)
+		}
+		err = session.sendReset()
+		if err != nil {
+			return err
+		}
 	}
 	// receive all packet until you get marker
 	// var pck PacketInterface = nil
@@ -806,6 +832,8 @@ func (session *Session) Peek() (uint8, error) {
 
 // Read numBytes of data from input buffer if requested data is larger
 // than input buffer session will get the remaining from network stream
+// read returns the next numBytes bytes in a new slice the caller owns: it never shares
+// memory with the input buffer (GetBytes and GetClr rely on this).
 func (session *Session) read(numBytes int) ([]byte, error) {
 	var err error
 	var pck PacketInterface
@@ -896,9 +924,11 @@ func (session *Session) HasError() bool {
 }
 
 // GetError Return the error in form or OracleError
+// Also passes an ORA-1403, which can be an end-of-fetch marker for a SELECT
+// but also a real error indication when raised from a trigger PLSQL block.
 func (session *Session) GetError() *OracleError {
 	err := &OracleError{}
-	if session.HasError() {
+	if session.Summary != nil && session.Summary.RetCode != 0 {
 		err.ErrCode = session.Summary.RetCode
 		if session.StrConv != nil {
 			err.ErrMsg = session.StrConv.Decode(session.Summary.ErrorMessage)
@@ -1105,7 +1135,17 @@ func (session *Session) PutString(data string) {
 // GetString read a string data from input buffer
 func (session *Session) GetString(length int) (string, error) {
 	ret, err := session.GetClr()
-	return string(ret[:length]), err
+	if err != nil {
+		return "", err
+	}
+	// The length comes from another field: the string stays within its value.
+	if length > len(ret) {
+		length = len(ret)
+	}
+	if length < 0 {
+		length = 0
+	}
+	return string(ret[:length]), nil
 }
 
 // PutBytes write bytes of data to output buffer
@@ -1395,6 +1435,44 @@ func (session *Session) GetNullTermString(maxSize int) (result string, err error
 }
 
 // GetClr reed variable length bytearray from input buffer
+// AppendClr reads a value as GetClr does and appends it to dst, returning the extended slice. It returns dst unchanged
+// for a NULL. A caller reading many values into one buffer, such as a LOB's data, can reuse its memory.
+func (session *Session) AppendClr(dst []byte) ([]byte, error) {
+	nb, err := session.GetByte()
+	if err != nil {
+		return dst, err
+	}
+	if nb == 0 || nb == 0xFF || nb == 0xFD {
+		return dst, nil
+	}
+	chunkSize := int(nb)
+	if chunkSize != 0xFE {
+		chunk, err := session.GetBytes(chunkSize)
+		if err != nil {
+			return dst, err
+		}
+		return append(dst, chunk...), nil
+	}
+	for chunkSize > 0 {
+		if session.UseBigClrChunks {
+			chunkSize, err = session.GetInt(4, true, true)
+		} else {
+			nb, err = session.GetByte()
+			chunkSize = int(nb)
+		}
+		if err != nil {
+			return dst, err
+		}
+		chunk, err := session.GetBytes(chunkSize)
+		if err != nil {
+			return dst, err
+		}
+		// Each chunk is copied before the next read, which may reuse its memory.
+		dst = append(dst, chunk...)
+	}
+	return dst, nil
+}
+
 func (session *Session) GetClr() (output []byte, err error) {
 	var nb byte
 	nb, err = session.GetByte()
@@ -1407,29 +1485,25 @@ func (session *Session) GetClr() (output []byte, err error) {
 		return
 	}
 	chunkSize := int(nb)
+	if chunkSize != 0xFE {
+		// One chunk: GetBytes returns a slice the caller owns, so it is the value.
+		return session.GetBytes(chunkSize)
+	}
 	var chunk []byte
 	var tempBuffer bytes.Buffer
-	if chunkSize == 0xFE {
-		for chunkSize > 0 {
-			//if session.IsBreak() {
-			//	break
-			//}
-			if session.UseBigClrChunks {
-				chunkSize, err = session.GetInt(4, true, true)
-			} else {
-				nb, err = session.GetByte()
-				chunkSize = int(nb)
-			}
-			if err != nil {
-				return
-			}
-			chunk, err = session.GetBytes(chunkSize)
-			if err != nil {
-				return
-			}
-			tempBuffer.Write(chunk)
+	for chunkSize > 0 {
+		//if session.IsBreak() {
+		//	break
+		//}
+		if session.UseBigClrChunks {
+			chunkSize, err = session.GetInt(4, true, true)
+		} else {
+			nb, err = session.GetByte()
+			chunkSize = int(nb)
 		}
-	} else {
+		if err != nil {
+			return
+		}
 		chunk, err = session.GetBytes(chunkSize)
 		if err != nil {
 			return

@@ -9,6 +9,21 @@ import (
 	"errors"
 )
 
+// bfileName reads a name of a BFILE locator at index: a 2-byte length, then its bytes.
+// It returns the name and the index after it; ok is false when the name would end past
+// the locator, whose lengths come from the server.
+func bfileName(locator []byte, index int) (name []byte, next int, ok bool) {
+	if index+2 > len(locator) {
+		return nil, index, false
+	}
+	length := int(binary.BigEndian.Uint16(locator[index : index+2]))
+	index += 2
+	if index+length > len(locator) {
+		return nil, index, false
+	}
+	return locator[index : index+length], index + length, true
+}
+
 type BFile struct {
 	dirName  string
 	fileName string
@@ -186,6 +201,13 @@ func (file *BFile) ReadBytesFromPos(pos, count int64) ([]byte, error) {
 }
 func (file *BFile) ReadBytesFromPosContext(ctx context.Context, pos, count int64) ([]byte, error) {
 	return file.lob.getDataWithOffsetSize(ctx, pos, count)
+}
+
+// ReadBytesFromPosIntoContext reads what ReadBytesFromPosContext reads, and appends it to dst, returning the extended
+// slice. ReadBytesFromPosContext returns a slice of the file's own buffer, which the next read reuses, so callers copy
+// it. Reading into a buffer the caller keeps, such as dst[:0], skips that copy and the file's buffer.
+func (file *BFile) ReadBytesFromPosIntoContext(ctx context.Context, pos, count int64, dst []byte) ([]byte, error) {
+	return file.lob.appendDataWithOffsetSize(ctx, pos, count, dst)
 }
 
 func (file *BFile) Scan(value interface{}) error {

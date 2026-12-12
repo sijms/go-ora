@@ -240,6 +240,7 @@ func (stmt *defaultStmt) writeDefine() error {
 	session := stmt.connection.session
 	num := 0x7FFFFFFF
 	for index, col := range stmt.columns {
+		stmt.columns[index].captureColumnMetadata(stmt.connection)
 		// temp := new(ParameterInfo)
 		// *temp = col
 		col.oaccollid = 0
@@ -249,10 +250,16 @@ func (stmt *defaultStmt) writeDefine() error {
 		if col.isLobType() {
 			num = 0
 			// temp.ContFlag |= 0x2000000
-			if stmt.connection.connOption.Lob == configurations.INLINE && !col.IsJson && col.DataType != oraTypes.OCIFileLocator {
+			// JSON and VECTOR are prefetched as LOBs: a VECTOR redefined as a LONG RAW is not read.
+			// A CLOB or BLOB with an IS JSON check is redefined as any CLOB or BLOB is: prefetched,
+			// a CLOB's data follows a character set id this reader does not read, and a NULL BLOB
+			// is read as a locator
+			nativeJSON := col.IsJson && col.DataType == oraTypes.JSON
+			if stmt.connection.connOption.Lob == configurations.INLINE && !nativeJSON && col.DataType != oraTypes.OCIFileLocator &&
+				col.DataType != oraTypes.VECTOR {
 				num = 0x3FFFFFFF
 				// col.MaxCharLen = 0
-				if col.DataType == oraTypes.OCIBlobLocator || col.DataType == oraTypes.VECTOR || col.DataType == oraTypes.JSON {
+				if col.DataType == oraTypes.OCIBlobLocator || col.DataType == oraTypes.JSON {
 					col.DataType = oraTypes.LongRaw
 					// change data type in the original array
 					stmt.columns[index].DataType = oraTypes.LongRaw
@@ -734,6 +741,16 @@ func (stmt *defaultStmt) queryLobPrefetch(exeOp int, resultSet *ResultSet) error
 	return stmt.read(resultSet)
 }
 
+// Return an ORA-1403 error for anything else than SELECT, for which it is an end-of-fetch
+// marker
+func (stmt *defaultStmt) noDataFoundError() error {
+	session := stmt.connection.session
+	if stmt.stmtType != SELECT && session.Summary != nil && session.Summary.RetCode == 1403 {
+		return session.GetError()
+	}
+	return nil
+}
+
 // read this is common read for stmt it read much information related to
 // columns, dataset information, output parameter information, rows values
 // and at the end summary object about this operation
@@ -1034,6 +1051,11 @@ func (stmt *defaultStmt) read(resultSet *ResultSet) (err error) {
 			if err != nil {
 				return err
 			}
+			if msg == 4 {
+				if err = stmt.noDataFoundError(); err != nil {
+					return err
+				}
+			}
 			if msg == 4 || msg == 9 {
 				loop = false
 			}
@@ -1230,6 +1252,9 @@ func (stmt *Stmt) ExecContext(ctx context.Context, args []driver.NamedValue) (dr
 			session := stmt.connection.session
 			if session.Summary != nil {
 				stmt.cursorID = session.Summary.CursorID
+			}
+			if err == nil {
+				err = stmt.noDataFoundError()
 			}
 		}
 
@@ -2057,6 +2082,9 @@ func (stmt *Stmt) Query_(namedArgs []driver.NamedValue) (*DataSet, error) {
 		if session.Summary != nil {
 			stmt.cursorID = session.Summary.CursorID
 		}
+		if err == nil {
+			err = stmt.noDataFoundError()
+		}
 	}
 	if err != nil {
 		if isBadConn(err) {
@@ -2200,6 +2228,13 @@ func (stmt *defaultStmt) decodePrim(resultSet *ResultSet) error {
 			//	}
 			case *oraTypes.Vector:
 				if stmt.connection.connOption.Lob == configurations.INLINE {
+					// a vector longer than the prefetch is read in full
+					if val.Truncated() && val.GetReadMode() == configurations.LobReadMode_AUTO {
+						err = val.Read(context.Background())
+						if err != nil {
+							return err
+						}
+					}
 					resultSet.rows[rowIndex][colIndex], err = val.Value()
 					if err != nil {
 						return err
@@ -2214,6 +2249,14 @@ func (stmt *defaultStmt) decodePrim(resultSet *ResultSet) error {
 						if err != nil {
 							return err
 						}
+					}
+				}
+			case *oraTypes.Json:
+				// a value longer than the prefetch is read in full
+				if val.Truncated() && val.GetReadMode() == configurations.LobReadMode_AUTO {
+					err = val.Read(context.Background())
+					if err != nil {
+						return err
 					}
 				}
 			case *oraTypes.Clob:

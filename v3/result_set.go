@@ -211,6 +211,10 @@ func metadataForColumn(col *ParameterInfo) columnTypeMetadata {
 	if col.originalDataTypeKnown {
 		dataType = col.originalDataType
 	}
+	charsetForm := col.CharsetForm
+	if col.originalCharsetFormKnown {
+		charsetForm = col.originalCharsetForm
+	}
 	base := columnTypeMetadataByType[dataType]
 	metadata := columnTypeMetadata{
 		databaseTypeName: base.databaseTypeName,
@@ -221,15 +225,15 @@ func metadataForColumn(col *ParameterInfo) columnTypeMetadata {
 
 	switch dataType {
 	case types.CHAR, types.CHARZ:
-		if col.CharsetForm == 2 {
+		if charsetForm == 2 {
 			metadata.databaseTypeName = "NCHAR"
 		}
 	case types.NCHAR, types.VARCHAR:
-		if col.CharsetForm == 2 {
+		if charsetForm == 2 {
 			metadata.databaseTypeName = "NVARCHAR2"
 		}
 	case types.OCIClobLocator:
-		if col.CharsetForm == 2 {
+		if charsetForm == 2 {
 			metadata.databaseTypeName = "NCLOB"
 		}
 	case types.NUMBER:

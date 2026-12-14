@@ -432,27 +432,31 @@ func TestColumnMetadataSnapshotsConnectionOptions(t *testing.T) {
 
 func TestWriteDefinePreservesOriginalLobMetadata(t *testing.T) {
 	cases := []struct {
-		name         string
-		dataType     uint16
-		charsetForm  int
-		isJSON       bool
-		fetch        configurations.LobFetch
-		readMode     configurations.LobReadMode
-		wantWireType uint16
-		wantName     string
-		wantScanType reflect.Type
+		name            string
+		dataType        uint16
+		charsetForm     int
+		serverNCharset  int
+		isJSON          bool
+		fetch           configurations.LobFetch
+		readMode        configurations.LobReadMode
+		wantWireType    uint16
+		wantWireForm    int
+		wantWireCharset int
+		wantName        string
+		wantScanType    reflect.Type
 	}{
-		{"inline_clob", types.OCIClobLocator, 1, false, configurations.INLINE, configurations.LobReadMode_AUTO, types.LongVarChar, "CLOB", types.TyString},
-		{"inline_nclob", types.OCIClobLocator, 2, false, configurations.INLINE, configurations.LobReadMode_AUTO, types.LongVarChar, "NCLOB", types.TyString},
-		{"inline_clob_is_json", types.OCIClobLocator, 1, true, configurations.INLINE, configurations.LobReadMode_AUTO, types.LongVarChar, "JSON", types.TyString},
-		{"inline_nclob_is_json", types.OCIClobLocator, 2, true, configurations.INLINE, configurations.LobReadMode_AUTO, types.LongVarChar, "JSON", types.TyString},
-		{"inline_blob_is_json", types.OCIBlobLocator, 0, true, configurations.INLINE, configurations.LobReadMode_AUTO, types.LongRaw, "JSON", types.TyBytes},
-		{"inline_blob", types.OCIBlobLocator, 0, false, configurations.INLINE, configurations.LobReadMode_AUTO, types.LongRaw, "BLOB", types.TyBytes},
-		{"inline_vector_stays_locator", types.VECTOR, 0, false, configurations.INLINE, configurations.LobReadMode_AUTO, types.VECTOR, "VECTOR", nil},
-		{"inline_json_wire", types.JSON, 0, false, configurations.INLINE, configurations.LobReadMode_AUTO, types.LongRaw, "JSON", types.TyBytes},
-		{"json_semantic_stays_locator", types.JSON, 0, true, configurations.INLINE, configurations.LobReadMode_AUTO, types.JSON, "JSON", reflect.TypeOf((*types.Json)(nil))},
-		{"stream_blob_auto", types.OCIBlobLocator, 0, false, configurations.STREAM, configurations.LobReadMode_AUTO, types.OCIBlobLocator, "BLOB", types.TyBytes},
-		{"stream_blob_explicit", types.OCIBlobLocator, 0, false, configurations.STREAM, configurations.LobReadMode_NONE, types.OCIBlobLocator, "BLOB", reflect.TypeOf((*types.Blob)(nil))},
+		{"inline_clob", types.OCIClobLocator, 1, 0, false, configurations.INLINE, configurations.LobReadMode_AUTO, types.LongVarChar, 1, 0, "CLOB", types.TyString},
+		{"inline_clob_al16utf16", types.OCIClobLocator, 1, 2000, false, configurations.INLINE, configurations.LobReadMode_AUTO, types.LongVarChar, 2, 2000, "CLOB", types.TyString},
+		{"inline_nclob", types.OCIClobLocator, 2, 2000, false, configurations.INLINE, configurations.LobReadMode_AUTO, types.LongVarChar, 2, 0, "NCLOB", types.TyString},
+		{"inline_clob_is_json", types.OCIClobLocator, 1, 2000, true, configurations.INLINE, configurations.LobReadMode_AUTO, types.LongVarChar, 2, 2000, "JSON", types.TyString},
+		{"inline_nclob_is_json", types.OCIClobLocator, 2, 2000, true, configurations.INLINE, configurations.LobReadMode_AUTO, types.LongVarChar, 2, 0, "JSON", types.TyString},
+		{"inline_blob_is_json", types.OCIBlobLocator, 0, 2000, true, configurations.INLINE, configurations.LobReadMode_AUTO, types.LongRaw, 0, 0, "JSON", types.TyBytes},
+		{"inline_blob", types.OCIBlobLocator, 0, 2000, false, configurations.INLINE, configurations.LobReadMode_AUTO, types.LongRaw, 0, 0, "BLOB", types.TyBytes},
+		{"inline_vector_stays_locator", types.VECTOR, 0, 2000, false, configurations.INLINE, configurations.LobReadMode_AUTO, types.VECTOR, 0, 0, "VECTOR", nil},
+		{"inline_json_wire", types.JSON, 0, 2000, false, configurations.INLINE, configurations.LobReadMode_AUTO, types.LongRaw, 0, 0, "JSON", types.TyBytes},
+		{"json_semantic_stays_locator", types.JSON, 0, 2000, true, configurations.INLINE, configurations.LobReadMode_AUTO, types.JSON, 0, 0, "JSON", reflect.TypeOf((*types.Json)(nil))},
+		{"stream_blob_auto", types.OCIBlobLocator, 0, 2000, false, configurations.STREAM, configurations.LobReadMode_AUTO, types.OCIBlobLocator, 0, 0, "BLOB", types.TyBytes},
+		{"stream_blob_explicit", types.OCIBlobLocator, 0, 2000, false, configurations.STREAM, configurations.LobReadMode_NONE, types.OCIBlobLocator, 0, 0, "BLOB", reflect.TypeOf((*types.Blob)(nil))},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -462,9 +466,14 @@ func TestWriteDefinePreservesOriginalLobMetadata(t *testing.T) {
 				Lob:                   tc.fetch,
 				LobReadMode:           tc.readMode,
 			}
+			var tcpNego *TCPNego
+			if tc.serverNCharset != 0 {
+				tcpNego = &TCPNego{ServerNCharset: tc.serverNCharset}
+			}
 			conn := &Connection{
 				connOption: cfg,
 				session:    network.NewSession(cfg, trace.NilTracer()),
+				tcpNego:    tcpNego,
 			}
 			col := metadataColumn(tc.dataType)
 			col.CharsetForm = tc.charsetForm
@@ -476,12 +485,24 @@ func TestWriteDefinePreservesOriginalLobMetadata(t *testing.T) {
 			if got := stmt.columns[0].DataType; got != tc.wantWireType {
 				t.Fatalf("wire DataType = %d, want %d", got, tc.wantWireType)
 			}
+			if got := stmt.columns[0].CharsetForm; got != tc.wantWireForm {
+				t.Fatalf("wire CharsetForm = %d, want %d", got, tc.wantWireForm)
+			}
+			if got := stmt.columns[0].CharsetID; got != tc.wantWireCharset {
+				t.Fatalf("wire CharsetID = %d, want %d", got, tc.wantWireCharset)
+			}
 			rs := metadataResultSet(stmt.columns...)
 			if got := rs.ColumnTypeDatabaseTypeName(0); got != tc.wantName {
 				t.Fatalf("DatabaseTypeName() = %q, want %q", got, tc.wantName)
 			}
 			if got := rs.ColumnTypeScanType(0); got != tc.wantScanType {
 				t.Fatalf("ScanType() = %v, want %v", got, tc.wantScanType)
+			}
+			if !tc.isJSON {
+				cloned := stmt.columns[0].clone()
+				if got := metadataResultSet(cloned).ColumnTypeDatabaseTypeName(0); got != tc.wantName {
+					t.Fatalf("cloned DatabaseTypeName() = %q, want %q", got, tc.wantName)
+				}
 			}
 		})
 	}

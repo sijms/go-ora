@@ -264,7 +264,7 @@ func (stmt *defaultStmt) writeDefine() error {
 					// character set happens piece by piece on some servers
 					// (observed on 19.3), and a surrogate pair split across two
 					// pieces comes back as two U+FFFD.
-					if col.CharsetForm == 1 && stmt.connection.tcpNego.ServernCharset == 2000 {
+					if col.CharsetForm == 1 && stmt.connection.tcpNego != nil && stmt.connection.tcpNego.ServernCharset == 2000 {
 						col.CharsetForm = 2
 						col.CharsetID = 2000
 						stmt.columns[index].CharsetForm = 2

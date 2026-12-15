@@ -1,3 +1,11 @@
+//go:build kerberos
+
+// This example links against the Kerberos development headers (krb5.h) through
+// cgo and needs the gokrb5 packages, so it is not part of the default build.
+// Build it with:
+//
+//	go build -tags kerberos ./examples/kerberos
+
 package main
 
 import (

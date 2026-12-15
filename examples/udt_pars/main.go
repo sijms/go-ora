@@ -1,3 +1,10 @@
+//go:build ignore
+
+// This example still uses Connection.RegisterType, which was removed when type
+// registration moved to the driver (see v2/driver.go). It needs a rewrite to
+// database/sql before it can compile against the current API, so it is kept out
+// of the default build.
+
 package main
 
 import (

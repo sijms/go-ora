@@ -102,6 +102,13 @@ func (basic *BasicParameter) UpdateParameterInfo(data BasicParameter) {
 	if basic.MaxCharLen < data.MaxCharLen {
 		basic.MaxCharLen = data.MaxCharLen
 	}
+	// change datatype if incoming data type is long and source is string or byte
+	if (data.DataType == types.LONG || data.DataType == types.LongVarChar) && basic.DataType == types.NCHAR {
+		basic.DataType = data.DataType
+	}
+	if (data.DataType == types.LongRaw || data.DataType == types.LongVarRaw) && basic.DataType == types.RAW {
+		basic.DataType = data.DataType
+	}
 	if len(basic.ToID) == 0 {
 		basic.ToID = data.ToID
 	}

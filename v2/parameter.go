@@ -459,9 +459,9 @@ func (par *ParameterInfo) decodePrimValue(conn *Connection, temporaryLobs *[][]b
 		//if par.TypeName == "XMLTYPE" {
 		//	return errors.New("unsupported data type: XMLTYPE")
 		//}
-		//if par.cusType == nil {
-		//	return fmt.Errorf("unregister custom type: %s. call RegisterType first", par.TypeName)
-		//}
+		if par.cusType == nil {
+			return fmt.Errorf("unregister custom type: %s. call RegisterType first", par.TypeName)
+		}
 		_, err = session.GetDlc() // contain toid and some 0s
 		if err != nil {
 			return err

@@ -481,9 +481,11 @@ func (par *ParameterInfo) decodePrimValue(conn *Connection, temporaryLobs *[][]b
 		}
 		if size == 0 {
 			// the object is null
-			_, err = session.GetBytes(2) // 0x81 0x01
-			if err != nil {
-				return err
+			if par.TypeName != "XMLTYPE" {
+				_, err = session.GetBytes(2) // 0x81 0x01
+				if err != nil {
+					return err
+				}
 			}
 			par.oPrimValue = nil
 			par.IsNull = true

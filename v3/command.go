@@ -1787,6 +1787,12 @@ func (stmt *Stmt) _exec(args []driver.NamedValue) (*QueryResult, error) {
 					if len(par.BValue) == 0 && par.DataType == oraTypes.NCHAR {
 						continue
 					}
+					if (dataType == oraTypes.LONG || dataType == oraTypes.LongVarChar) && par.DataType == oraTypes.NCHAR {
+						continue
+					}
+					if (dataType == oraTypes.LongRaw || dataType == oraTypes.LongVarRaw) && par.DataType == oraTypes.RAW {
+						continue
+					}
 					dataType = par.DataType
 				}
 				// save arrayValues into primitive

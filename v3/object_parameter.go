@@ -271,6 +271,9 @@ func (param *ObjectParameter) Decode(conn parameter_coder.IConnection) (interfac
 	// need main session to get its properties
 	var objectType uint8
 	var err error
+	if param.BValue == nil && param.isArray {
+		return nil, nil
+	}
 	if param.PSession == nil {
 		param.PSession = network.NewMemorySession(param.BValue, nil, conn.GetSession().GetProperties())
 		objectType, err = param.PSession.GetByte()

@@ -520,6 +520,7 @@ func (par *ParameterInfo) decodePrimValue(conn *Connection, temporaryLobs *[][]b
 	if par.DataType == RAW && par.MaxLen == 0 {
 		return nil
 	}
+
 	// the server sends no value for a NUMBER column described with zero buffer
 	// size (e.g. TO_NUMBER(NULL)), so reading one would consume the next column
 	if par.DataType == NUMBER && par.MaxLen == 0 {

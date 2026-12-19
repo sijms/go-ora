@@ -432,11 +432,13 @@ func setLob(value reflect.Value, input Lob) error {
 		return setNull(value)
 	}
 	getStrConv := func() (converters.IStringConverter, error) {
-		ret, err := conn.getStrConv(input.charsetID)
-		if err != nil {
-			return nil, err
+		if input.variableWidthChar() {
+			if conn.dBVersion.Number < 10200 && input.littleEndianClob() {
+				return conn.getStrConv(2002)
+			}
+			return conn.getStrConv(2000)
 		}
-		return ret, nil
+		return conn.getStrConv(input.charsetID)
 	}
 	var strConv converters.IStringConverter
 	switch value.Type() {

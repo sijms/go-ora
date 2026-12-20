@@ -278,12 +278,12 @@ func (resultSet *ResultSet) Next(dest []driver.Value) error {
 	// if noOfRowsToFetch == 0 {
 	// 	return io.EOF
 	// }
-	hasBLOB := resultSet.parent.hasBLOB()
-	hasLONG := resultSet.parent.hasLONG()
+	//hasBLOB := resultSet.parent.hasBLOB()
+	//hasLONG := resultSet.parent.hasLONG()
 	if !hasMoreRows && noOfRowsToFetch == 0 {
 		return io.EOF
 	}
-	if hasMoreRows && (hasBLOB || hasLONG) && resultSet.index == 0 {
+	if hasMoreRows && resultSet.index == 0 {
 		// dataSet.rows = make([]Row, 0, dataSet.parent.noOfRowsToFetch())
 		if err := resultSet.parent.fetch(resultSet); err != nil {
 			return err

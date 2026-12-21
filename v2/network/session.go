@@ -170,9 +170,9 @@ func (session *Session) LoadState() (oldState *SessionState) {
 
 func (session *Session) resetWrite() {
 	session.mu.Lock()
+	defer session.mu.Unlock()
 	session.sendPcks = nil
 	session.outBuffer.Reset()
-	session.mu.Unlock()
 }
 
 func (session *Session) resetRead() {
@@ -378,8 +378,8 @@ func (session *Session) negotiate() {
 
 func (session *Session) ResetBreak() {
 	session.mu.Lock()
+	defer session.mu.Unlock()
 	session.breakConn = false
-	session.mu.Unlock()
 }
 
 // IsBreak tell if the connection break elicit
@@ -485,8 +485,8 @@ func (session *Session) BreakConnection() error {
 		}
 	}
 	session.mu.Lock()
+	defer session.mu.Unlock()
 	session.breakConn = true
-	session.mu.Unlock()
 	return nil
 	// return session.readPacket()
 	// session.ResetBuffer()
@@ -607,6 +607,10 @@ func (session *Session) Connect(ctx context.Context) error {
 	}
 
 	if acceptPacket, ok := pck.(*AcceptPacket); ok {
+		if acceptPacket == nil || acceptPacket.sessionCtx == nil {
+			session.Disconnect()
+			return errors.New("invalid accept packet: nil session context")
+		}
 		session.mu.Lock()
 		*session.Context = *acceptPacket.sessionCtx
 		session.Context.handshakeComplete = true
@@ -944,9 +948,17 @@ func (session *Session) GetError() *OracleError {
 	return err
 }
 
+const (
+	maxTNSPacketLength uint32 = 2 * 1024 * 1024
+	maxResendPackets          = 5
+)
+
 func (session *Session) readAll(size int) error {
 	// session.mu.Lock()
 	// defer session.mu.Unlock()
+	if size < 0 || size > int(maxTNSPacketLength) {
+		return fmt.Errorf("invalid TNS packet read size: %d", size)
+	}
 	index := 0
 	tempBuffer := make([]byte, size)
 	var err error
@@ -980,25 +992,31 @@ func (session *Session) readAll(size int) error {
 func (session *Session) readPacketData() error {
 	var err error
 	if session.remainingBytes > 0 {
-		if session.lastPacket.Len() < 8 { // means break occur inside head
-		}
+		wasHeader := session.lastPacket.Len() < 8
 		err = session.readAll(session.remainingBytes)
 		if err != nil {
 			return err
 		}
 		session.remainingBytes = 0
-		return nil
-	}
-	session.lastPacket.Reset()
-	err = session.readAll(8)
-	if err != nil {
-		// if remaining bytes = 8 means no data read so make it 0
-		if session.remainingBytes == 8 {
-			session.remainingBytes = 0
+		if !wasHeader {
+			session.tracer.LogPacket("Read packet:", session.lastPacket.Bytes())
+			return nil
 		}
-		return err
+	} else {
+		session.lastPacket.Reset()
+		err = session.readAll(8)
+		if err != nil {
+			// if remaining bytes = 8 means no data read so make it 0
+			if session.remainingBytes == 8 {
+				session.remainingBytes = 0
+			}
+			return err
+		}
 	}
 	head := session.lastPacket.Bytes()
+	if len(head) < 8 {
+		return errors.New("truncated TNS packet header")
+	}
 	var length uint32
 	// pckType := PacketType(head[4])
 	// flag := head[5]
@@ -1007,6 +1025,9 @@ func (session *Session) readPacketData() error {
 		length = binary.BigEndian.Uint32(head)
 	} else {
 		length = uint32(binary.BigEndian.Uint16(head))
+	}
+	if length < 8 || length > maxTNSPacketLength {
+		return fmt.Errorf("invalid TNS packet length: %d", length)
 	}
 	length -= 8
 	err = session.readAll(int(length))
@@ -1019,18 +1040,27 @@ func (session *Session) readPacketData() error {
 
 // read a packet from network stream
 func (session *Session) readPacket() (PacketInterface, error) {
+	resendCount := 0
 	var err error
+readLoop:
 	err = session.readPacketData()
 	if err != nil {
 		return nil, err
 	}
 	packetData := session.lastPacket.Bytes()
+	if len(packetData) < 8 {
+		return nil, errors.New("truncated TNS packet")
+	}
 	pckType := PacketType(packetData[4])
 	flag := packetData[5]
 	// session.isFinalPacketRead = flag&0x20 > 0
 	// log.Printf("Response: %#v\n\n", packetData)
 	switch pckType {
 	case RESEND:
+		if resendCount >= maxResendPackets {
+			return nil, errors.New("exceeded maximum consecutive RESEND packets")
+		}
+		resendCount++
 		if session.Context.connConfig.SSL && flag&8 != 0 {
 			session.negotiate()
 			session.reader = bufio.NewReaderSize(session.sslConn, read_buffer_size)
@@ -1060,7 +1090,7 @@ func (session *Session) readPacket() (PacketInterface, error) {
 		if err != nil {
 			return nil, err
 		}
-		return session.readPacket()
+		goto readLoop
 	case ACCEPT:
 		// packet constructors return nil on malformed input; without this
 		// check the typed-nil interface passes the caller's type assertion
@@ -1077,14 +1107,16 @@ func (session *Session) readPacket() (PacketInterface, error) {
 		}
 		return refusePck, nil
 	case REDIRECT:
-		pck := newRedirectPacketFromData(packetData)
+		pck := newRedirectPacketFromData(packetData, session.Context)
 		if pck == nil {
 			return nil, fmt.Errorf("invalid redirect packet received from server")
 		}
-		dataLen := binary.BigEndian.Uint16(packetData[8:])
 		var data string
-		if uint16(pck.length) <= pck.dataOffset {
+		if len(packetData) <= int(pck.dataOffset) {
 			err = session.readPacketData()
+			if err != nil {
+				return nil, err
+			}
 			packetData = session.lastPacket.Bytes()
 			dataPck, err := newDataPacketFromData(packetData, session.Context, session.tracer, &session.mu)
 			if err != nil {
@@ -1092,6 +1124,10 @@ func (session *Session) readPacket() (PacketInterface, error) {
 			}
 			data = string(dataPck.buffer)
 		} else {
+			dataLen := int(binary.BigEndian.Uint16(packetData[8:]))
+			if 10+dataLen > len(packetData) {
+				return nil, errors.New("invalid redirect packet data length")
+			}
 			data = string(packetData[10 : 10+dataLen])
 		}
 		// fmt.Println("data returned: ", data)

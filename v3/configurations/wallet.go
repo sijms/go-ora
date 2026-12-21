@@ -40,29 +40,64 @@ type WalletCredential struct {
 	password string
 }
 
+const (
+	maxWalletFileSize    = 16 * 1024 * 1024
+	maxWalletCredentials = 4096
+)
+
+var walletCredentialsRegexp = regexp.MustCompile("^(.+?)([0-9]+)$")
+
+func readBoundedReader(r io.Reader, maxSize int64) ([]byte, error) {
+	if r == nil {
+		return nil, errors.New("wallet reader must not be nil")
+	}
+	data, err := io.ReadAll(io.LimitReader(r, maxSize+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxSize {
+		return nil, fmt.Errorf("wallet file exceeds maximum size of %d bytes", maxSize)
+	}
+	return data, nil
+}
+
+func readBoundedFile(filePath string, maxSize int64) ([]byte, error) {
+	f, err := os.Open(filePath)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return readBoundedReader(f, maxSize)
+}
+
 // NewWallet create new Wallet object from file path
 func NewWallet(filePath string) (*Wallet, error) {
 	ret := new(Wallet)
 	ret.file = filePath
-	err := ret.read()
-	return ret, err
+	if err := ret.read(); err != nil {
+		return nil, err
+	}
+	return ret, nil
 }
 
 // NewWalletFromReader creates a new Wallet object from an io.Reader containing cwallet.sso data.
 // This allows loading wallets from embedded files, remote sources, or any io.Reader.
 // For file-based wallets, use NewWallet() instead.
 func NewWalletFromReader(r io.Reader) (*Wallet, error) {
-	data, err := io.ReadAll(r)
+	data, err := readBoundedReader(r, maxWalletFileSize)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read wallet data: %w", err)
 	}
 	ret := new(Wallet)
-	return ret, ret.readFromBytes(data)
+	if err := ret.readFromBytes(data); err != nil {
+		return nil, err
+	}
+	return ret, nil
 }
 
 // read will read the file data decrypting file chunk to get Wallet information
 func (w *Wallet) read() error {
-	fileData, err := os.ReadFile(w.file)
+	fileData, err := readBoundedFile(w.file, maxWalletFileSize)
 	if err != nil {
 		return err
 	}
@@ -72,9 +107,12 @@ func (w *Wallet) read() error {
 // readFromBytes processes wallet data from a byte slice.
 // This is the internal implementation used by both file-based and reader-based loading.
 func (w *Wallet) readFromBytes(fileData []byte) error {
-	// Check minimum size for wallet header
-	if len(fileData) < 12 {
+	// Check minimum size for wallet header (magic + version + num1 + size + num3 = 13 bytes)
+	if len(fileData) < 13 {
 		return errors.New("wallet data too small")
+	}
+	if len(fileData) > maxWalletFileSize {
+		return fmt.Errorf("wallet file exceeds maximum size of %d bytes", maxWalletFileSize)
 	}
 
 	index := 0
@@ -105,6 +143,9 @@ func (w *Wallet) readFromBytes(fileData []byte) error {
 	if num3 == 5 {
 	} else if num3 == 6 {
 		index++
+		if len(fileData)-index < 16 {
+			return errors.New("invalid Wallet header: truncated AES key")
+		}
 		rgbKey := fileData[index : index+16]
 		index += 16
 		blk, err := aes.NewCipher(rgbKey)
@@ -112,13 +153,22 @@ func (w *Wallet) readFromBytes(fileData []byte) error {
 			return err
 		}
 		dec := cipher.NewCBCDecrypter(blk, []byte{192, 52, 216, 49, 28, 2, 206, 248, 81, 240, 20, 75, 129, 237, 75, 242})
-		passwordLen := int(size) - 1 - 16
+		if size < 17 || uint64(size-17) > uint64(len(fileData)-index) {
+			return errors.New("invalid Wallet header: invalid encrypted password length")
+		}
+		passwordLen := int(size - 17)
+		if passwordLen == 0 || passwordLen%aes.BlockSize != 0 {
+			return errors.New("invalid Wallet header: password length must be a positive multiple of AES block size")
+		}
 		w.password = make([]byte, passwordLen)
 		dec.CryptBlocks(w.password, fileData[index:index+passwordLen])
 		index += passwordLen
 		if autoLoginLocal {
 			hostname, _ := os.Hostname()
 			currentUser := getCurrentUser()
+			if currentUser == nil {
+				return errors.New("cannot resolve current user for auto-login local wallet")
+			}
 			if idx := strings.Index(hostname, "."); idx != -1 {
 				hostname = hostname[:idx]
 			}
@@ -133,6 +183,9 @@ func (w *Wallet) readFromBytes(fileData []byte) error {
 		}
 	} else if num3 == 0x35 {
 		index++
+		if len(fileData)-index < 16+0x30 {
+			return errors.New("invalid Wallet header: truncated DES key/password")
+		}
 		rgbKey, err := hex.DecodeString(string(fileData[index : index+16]))
 		if err != nil {
 			return err
@@ -149,11 +202,14 @@ func (w *Wallet) readFromBytes(fileData []byte) error {
 			return err
 		}
 		index += 0x30
+		if len(temp) == 0 || len(temp)%dec.BlockSize() != 0 {
+			return errors.New("invalid Wallet header: DES payload not aligned to block size")
+		}
 		output := make([]byte, len(temp))
 		dec.CryptBlocks(output, temp)
 		num := int(output[len(output)-1])
 		cutLen := 0
-		if num <= dec.BlockSize() {
+		if num > 0 && num <= dec.BlockSize() && num <= len(output) {
 			apply := true
 			for x := len(output) - num; x < len(output); x++ {
 				if output[x] != uint8(num) {
@@ -181,6 +237,9 @@ func (w *Wallet) readFromBytes(fileData []byte) error {
 }
 
 func (w *Wallet) readPKCS12(data []byte) error {
+	if len(data) > maxWalletFileSize {
+		return errors.New("invalid PKCS12 wallet payload size")
+	}
 	data, err := w.decodeASN1(data)
 	if err != nil {
 		return err
@@ -192,7 +251,7 @@ func (w *Wallet) readPKCS12(data []byte) error {
 func (w *Wallet) readCredentials(input []byte) error {
 	w.Certificates = nil
 	w.credentials = nil
-	if input[1] == 130 {
+	if len(input) >= 4 && input[1] == 130 {
 		num2 := int(input[2])*256 + int(input[3])
 		if len(input) < num2+4 {
 			num3 := num2 + 4 - len(input)
@@ -246,12 +305,6 @@ func (w *Wallet) readCredentials(input []byte) error {
 				return err
 			}
 
-			var walletCredentialsRegexp *regexp.Regexp
-			walletCredentialsRegexp, err = regexp.Compile("(^.+?)([0-9]+)")
-			if err != nil {
-				return err
-			}
-
 			matches := walletCredentialsRegexp.FindStringSubmatch(temp3.Id)
 			if len(matches) != 3 {
 				continue
@@ -260,7 +313,10 @@ func (w *Wallet) readCredentials(input []byte) error {
 			var length int
 			length, err = strconv.Atoi(matches[2])
 			if err != nil {
-				continue
+				return fmt.Errorf("invalid wallet credential index %q: %w", matches[2], err)
+			}
+			if length < 1 || length > maxWalletCredentials {
+				return fmt.Errorf("invalid wallet credential index: %d", length)
 			}
 
 			for len(w.credentials) < length {

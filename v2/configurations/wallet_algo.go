@@ -7,6 +7,8 @@ import (
 	"crypto/des"
 	"crypto/hmac"
 	"encoding/binary"
+	"errors"
+	"fmt"
 	"hash"
 )
 
@@ -33,7 +35,21 @@ type pbkdf2 struct {
 	keyLen int
 }
 
+const maxWalletKdfIterations = 1000000
+
 func (algo *pbkdf2) create() error {
+	if algo.hash == nil {
+		return errors.New("pbkdf2 hash function must not be nil")
+	}
+	if algo.keyLen <= 0 || algo.keyLen > 64 {
+		return fmt.Errorf("invalid pbkdf2 key length: %d", algo.keyLen)
+	}
+	if algo.iteration < 1 || algo.iteration > maxWalletKdfIterations {
+		return fmt.Errorf("invalid pbkdf2 iteration count: %d", algo.iteration)
+	}
+	if len(algo.iv) != aes.BlockSize {
+		return fmt.Errorf("invalid pbkdf2 IV length: %d", len(algo.iv))
+	}
 	// origPass, _ := decodeBMPString(convertToBigEndianUtf16(algo.password))
 	// origPass := convertToBigEndianUtf16(algo.password)
 	prf := hmac.New(algo.hash, algo.password)
@@ -78,11 +94,23 @@ func (algo *pbkdf2) create() error {
 }
 
 func (algo *shaWithTripleDESCBC) create() error {
+	if algo.iteration < 1 || algo.iteration > maxWalletKdfIterations {
+		return fmt.Errorf("invalid 3DES KDF iteration count: %d", algo.iteration)
+	}
+	if len(algo.salt) == 0 {
+		return errors.New("3DES KDF salt must not be empty")
+	}
 	to2 := fillWithRepeats(convertToBigEndianUtf16(algo.password), 64)
 	to3 := fillWithRepeats(algo.salt, 64)
+	if len(to2) < 64 || len(to3) < 64 {
+		return errors.New("3DES KDF derived input too short")
+	}
 	hashKey1 := produceHash(bytes.Repeat([]byte{1}, 64), to3, to2, algo.iteration)
 	algo.iv = append(make([]byte, 0), produceHash(bytes.Repeat([]byte{2}, 64), to3, to2, algo.iteration)[:8]...)
 	to1 := fillWithRepeats(hashKey1, 64)
+	if len(to1) < 64 {
+		return errors.New("3DES KDF derived hash too short")
+	}
 	num3 := 1
 	num4 := 1
 	num5 := 64

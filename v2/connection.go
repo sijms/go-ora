@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -1202,7 +1203,20 @@ func (conn *Connection) ExecContext(ctx context.Context, query string, args []dr
 
 func (conn *Connection) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
 	if query == wrapResultset {
-		return args[0].Value.(driver.Rows), nil
+		if len(args) != 1 {
+			return nil, errors.New("wrapResultset requires exactly 1 driver.Rows argument")
+		}
+		rows, ok := args[0].Value.(driver.Rows)
+		if !ok {
+			return nil, errors.New("wrapResultset argument must be a non-nil driver.Rows")
+		}
+		switch rv := reflect.ValueOf(rows); rv.Kind() {
+		case reflect.Ptr, reflect.Interface, reflect.Map, reflect.Slice, reflect.Chan, reflect.Func:
+			if rv.IsNil() {
+				return nil, errors.New("wrapResultset argument must be a non-nil driver.Rows")
+			}
+		}
+		return rows, nil
 	}
 	stmt := NewStmt(query, conn)
 	stmt.autoClose = true

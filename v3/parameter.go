@@ -76,18 +76,20 @@ type ParameterInfo struct {
 	Annotations       map[string]string
 	parameter_coder.BasicParameter
 
-	originalDataType      uint16
-	originalDataTypeKnown bool
-	rawPrecision          int64
-	rawScale              int64
-	precisionScaleKnown   bool
-	unconstrainedNumber   bool
-	nullabilityKnown      bool
-	lobFetch              configurations.LobFetch
-	lobFetchKnown         bool
-	lobReadMode           configurations.LobReadMode
-	lobReadModeKnown      bool
-	udtScanType           reflect.Type
+	originalDataType         uint16
+	originalDataTypeKnown    bool
+	originalCharsetForm      int
+	originalCharsetFormKnown bool
+	rawPrecision             int64
+	rawScale                 int64
+	precisionScaleKnown      bool
+	unconstrainedNumber      bool
+	nullabilityKnown         bool
+	lobFetch                 configurations.LobFetch
+	lobFetchKnown            bool
+	lobReadMode              configurations.LobReadMode
+	lobReadModeKnown         bool
+	udtScanType              reflect.Type
 }
 
 // captureColumnMetadata preserves descriptor state needed by ColumnType methods
@@ -102,6 +104,10 @@ func (par *ParameterInfo) captureColumnMetadata(conn *Connection) {
 	if !par.originalDataTypeKnown {
 		par.originalDataType = par.DataType
 		par.originalDataTypeKnown = true
+	}
+	if !par.originalCharsetFormKnown {
+		par.originalCharsetForm = par.CharsetForm
+		par.originalCharsetFormKnown = true
 	}
 	if conn != nil && len(par.TypeName) > 0 {
 		if coder, ok := conn.nameTypeCoder[strings.ToUpper(par.TypeName)]; ok {
@@ -446,6 +452,8 @@ func (par *ParameterInfo) clone() ParameterInfo {
 	tempPar.Precision = par.Precision
 	tempPar.originalDataType = par.originalDataType
 	tempPar.originalDataTypeKnown = par.originalDataTypeKnown
+	tempPar.originalCharsetForm = par.originalCharsetForm
+	tempPar.originalCharsetFormKnown = par.originalCharsetFormKnown
 	tempPar.rawPrecision = par.rawPrecision
 	tempPar.rawScale = par.rawScale
 	tempPar.precisionScaleKnown = par.precisionScaleKnown

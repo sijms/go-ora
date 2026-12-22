@@ -671,7 +671,11 @@ func (val *Blob) Scan(value interface{}) error {
 	case *Blob:
 		*val = *temp
 	case []byte:
-		val.Data = temp
+		if temp != nil {
+			val.Data = append([]byte{}, temp...)
+		} else {
+			val.Data = nil
+		}
 	case types.Nil:
 		val.Data = nil
 	default:

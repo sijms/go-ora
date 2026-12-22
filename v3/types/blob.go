@@ -106,7 +106,7 @@ func (blob *Blob) CopyTo(dest driver.Value) error {
 	return nil
 }
 func (blob *Blob) Scan(src interface{}) error {
-	return blob.SetValue(src)
+	return blob.SetValue(cloneScannerInput(src))
 }
 
 //func (l *blob) Data() []byte {

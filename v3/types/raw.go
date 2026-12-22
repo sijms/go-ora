@@ -1,6 +1,7 @@
 package types
 
 import (
+	"bytes"
 	"database/sql"
 	"database/sql/driver"
 	"fmt"
@@ -33,8 +34,20 @@ func (raw *Raw) SetValue(input interface{}) error {
 	return nil
 }
 
+func cloneScannerInput(input interface{}) interface{} {
+	switch data := input.(type) {
+	case []byte:
+		return bytes.Clone(data)
+	case *[]byte:
+		if data != nil {
+			return bytes.Clone(*data)
+		}
+	}
+	return input
+}
+
 func (raw *Raw) Scan(input interface{}) error {
-	return raw.SetValue(input)
+	return raw.SetValue(cloneScannerInput(input))
 }
 
 func (raw *Raw) CopyTo(dest driver.Value) error {

@@ -1360,6 +1360,15 @@ func (session *Session) PutKeyVal(key []byte, val []byte, num uint8) {
 
 // GetByte read one uint8 from input buffer
 func (session *Session) GetByte() (uint8, error) {
+	// Read a buffered byte in place: read allocates a new slice, and callers of
+	// GetByte never keep the byte they get back.
+	if session.inBuffer.Len() > 0 {
+		rb, err := session.inBuffer.ReadByte()
+		if err != nil {
+			return 0, err
+		}
+		return rb, nil
+	}
 	rb, err := session.read(1)
 	if err != nil {
 		return 0, err
@@ -1374,11 +1383,11 @@ func (session *Session) GetInt64(size int, compress bool, bigEndian bool) (int64
 	var ret int64
 	negFlag := false
 	if compress {
-		rb, err := session.read(1)
+		rb, err := session.GetByte()
 		if err != nil {
 			return 0, err
 		}
-		size = int(rb[0])
+		size = int(rb)
 		if size&0x80 > 0 {
 			negFlag = true
 			size = size & 0x7F
@@ -1395,14 +1404,14 @@ func (session *Session) GetInt64(size int, compress bool, bigEndian bool) (int64
 	if err != nil {
 		return 0, err
 	}
-	temp := make([]byte, 8)
+	var temp [8]byte
 	if bigEndian {
 		copy(temp[8-size:], rb)
-		ret = int64(binary.BigEndian.Uint64(temp))
+		ret = int64(binary.BigEndian.Uint64(temp[:]))
 	} else {
 		copy(temp[:size], rb)
 		// temp = append(pck.buffer[pck.index: pck.index + size], temp...)
-		ret = int64(binary.LittleEndian.Uint64(temp))
+		ret = int64(binary.LittleEndian.Uint64(temp[:]))
 	}
 	if negFlag {
 		ret = ret * -1

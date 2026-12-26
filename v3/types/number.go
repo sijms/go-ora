@@ -509,7 +509,9 @@ func (number *Number) encodeFloat64(input float64) error {
 	number.bValue = make([]byte, MaxLenBDouble)
 	temp := math.Float64bits(input)
 	binary.BigEndian.PutUint64(number.bValue, temp)
-	if input > 0 {
+	// check the sign bit, not input > 0: +0 and NaN have it clear and are
+	// stored like positive values, as decodeDouble expects
+	if temp&(1<<63) == 0 {
 		number.bValue[0] = number.bValue[0] | 128
 	} else {
 		xorBuffer(number.bValue, 8)
@@ -521,7 +523,9 @@ func (number *Number) encodeFloat32(input float32) error {
 	number.bValue = make([]byte, MaxLenBFloat)
 	temp := math.Float32bits(input)
 	binary.BigEndian.PutUint32(number.bValue, temp)
-	if input > 0 {
+	// check the sign bit, not input > 0: +0 and NaN have it clear and are
+	// stored like positive values (+0 as 0x80000000), as decodeFloat expects
+	if temp&(1<<31) == 0 {
 		number.bValue[0] = number.bValue[0] | 128
 	} else {
 		xorBuffer(number.bValue, 4)

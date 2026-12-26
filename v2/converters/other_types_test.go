@@ -1,6 +1,8 @@
 package converters
 
 import (
+	"bytes"
+	"math"
 	"math/big"
 	"testing"
 )
@@ -210,6 +212,32 @@ func TestIntervalDS(t *testing.T) {
 		v := ConvertIntervalDS_DTY(c.raw)
 		if v != c.expected {
 			t.Errorf("expected %v, got %v", c.expected, v)
+		}
+	}
+}
+
+// TestEncodeBinaryFloatZeroAndNaN checks values that are not greater than zero
+// but have the sign bit clear: Oracle stores +0 as 128,0,0,0 and NaN as
+// 255,192,0,0, like other positive values.
+func TestEncodeBinaryFloatZeroAndNaN(t *testing.T) {
+	if got, want := EncodeFloat32(0), []byte{0x80, 0, 0, 0}; !bytes.Equal(got, want) {
+		t.Errorf("EncodeFloat32(0) = % X, want % X", got, want)
+	}
+	if got, want := EncodeFloat64(0), []byte{0x80, 0, 0, 0, 0, 0, 0, 0}; !bytes.Equal(got, want) {
+		t.Errorf("EncodeFloat64(0) = % X, want % X", got, want)
+	}
+	if got, want := EncodeFloat32(float32(math.NaN())), []byte{0xFF, 0xC0, 0, 0}; !bytes.Equal(got, want) {
+		t.Errorf("EncodeFloat32(NaN) = % X, want % X", got, want)
+	}
+	negZero := math.Copysign(0, -1)
+	for _, f := range []float64{0, negZero, 1.5, -1.5, math.Inf(1), math.Inf(-1), math.NaN()} {
+		d := ConvertBinaryDouble(EncodeFloat64(f))
+		if math.Float64bits(d) != math.Float64bits(f) && !(math.IsNaN(f) && math.IsNaN(d)) {
+			t.Errorf("BINARY_DOUBLE %v: got %v", f, d)
+		}
+		s := ConvertBinaryFloat(EncodeFloat32(float32(f)))
+		if math.Float32bits(s) != math.Float32bits(float32(f)) && !(math.IsNaN(f) && math.IsNaN(float64(s))) {
+			t.Errorf("BINARY_FLOAT %v: got %v", f, s)
 		}
 	}
 }

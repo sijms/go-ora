@@ -27,7 +27,9 @@ func EncodeFloat32(number float32) []byte {
 	b := make([]byte, 4)
 	temp := math.Float32bits(number)
 	binary.BigEndian.PutUint32(b, uint32(temp))
-	if number > 0 {
+	// check the sign bit, not number > 0: +0 and NaN have it clear and are
+	// stored like positive values (+0 as 0x80000000), as ConvertBinaryFloat expects
+	if temp&(1<<31) == 0 {
 		b[0] = b[0] | 128
 	} else {
 		b[0] = ^b[0]
@@ -62,7 +64,9 @@ func EncodeFloat64(number float64) []byte {
 	b := make([]byte, 8)
 	temp := math.Float64bits(number)
 	binary.BigEndian.PutUint64(b, uint64(temp))
-	if number > 0 {
+	// check the sign bit, not number > 0: +0 and NaN have it clear and are
+	// stored like positive values, as ConvertBinaryDouble expects
+	if temp&(1<<63) == 0 {
 		b[0] = b[0] | 128
 	} else {
 		b[0] = ^b[0]

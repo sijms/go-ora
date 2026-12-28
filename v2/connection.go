@@ -675,6 +675,13 @@ func NewConnection(databaseUrl string, config *configurations.ConnectionConfig) 
 	// conStr, err := newConnectionStringFromUrl(databaseUrl)
 	temp := new(configurations.ConnectionConfig)
 	*temp = *config
+	if temp.AllowedLogonVersion != "" {
+		normalized, err := configurations.NormalizeAllowedLogonVersion(temp.AllowedLogonVersion)
+		if err != nil {
+			return nil, err
+		}
+		temp.AllowedLogonVersion = normalized
+	}
 	return &Connection{
 		State:      Closed,
 		connOption: temp,
@@ -749,7 +756,7 @@ func (conn *Connection) doAuth() error {
 		conn.authObject = &AuthObject{
 			tcpNego:    conn.tcpNego,
 			usePadding: false,
-			customHash: conn.tcpNego.ServerCompileTimeCaps[4]&32 != 0,
+			customHash: hasServerCompileTimeCap(conn.tcpNego, 4, 32),
 		}
 	}
 	// if proxyAuth ==> mode |= PROXY

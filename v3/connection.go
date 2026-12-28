@@ -873,6 +873,13 @@ func NewConnection(databaseUrl string, config *configurations.ConnectionConfig) 
 	// conStr, err := newConnectionStringFromUrl(databaseUrl)
 	temp := new(configurations.ConnectionConfig)
 	*temp = *config
+	if temp.AllowedLogonVersion != "" {
+		normalized, err := configurations.NormalizeAllowedLogonVersion(temp.AllowedLogonVersion)
+		if err != nil {
+			return nil, err
+		}
+		temp.AllowedLogonVersion = normalized
+	}
 	return &Connection{
 		State:           Closed,
 		connOption:      temp,

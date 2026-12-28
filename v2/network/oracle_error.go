@@ -69,6 +69,8 @@ func (err *OracleError) translate() {
 		err.ErrMsg = "ORA-12516: TNS:listener could not find available handler with matching protocol stack"
 	case 3135:
 		err.ErrMsg = "ORA-03135: connection lost contact"
+	case 28040:
+		err.ErrMsg = "ORA-28040: No matching authentication protocol"
 	case 28041:
 		err.ErrMsg = "ORA-28041: Authentication protocol internal error"
 	default:

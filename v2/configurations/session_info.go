@@ -15,6 +15,7 @@ type DialerContext interface {
 
 type SessionInfo struct {
 	SSLVersion            string
+	AllowedLogonVersion   string
 	ConnectTimeout        time.Duration
 	Timeout               time.Duration
 	EnableOOB             bool

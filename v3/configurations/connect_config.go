@@ -103,6 +103,18 @@ func (config *ConnectionConfig) ConnectionData() string {
 	return "(DESCRIPTION=" + address + connectData + security + "))"
 }
 
+// NormalizeAllowedLogonVersion trims, lowercases, and validates an Oracle
+// SQLNET.ALLOWED_LOGON_VERSION_CLIENT value.
+func NormalizeAllowedLogonVersion(raw string) (string, error) {
+	v := strings.ToLower(strings.TrimSpace(raw))
+	switch v {
+	case "8", "9", "10", "11", "12", "12a":
+		return v, nil
+	default:
+		return "", fmt.Errorf("unsupported SQLNET.ALLOWED_LOGON_VERSION_CLIENT value: %q; supported values are 8, 9, 10, 11, 12, 12a", raw)
+	}
+}
+
 func ParseConfig(dsn string) (*ConnectionConfig, error) {
 	walletPath := ""
 	walletPass := ""
@@ -164,8 +176,19 @@ func ParseConfig(dsn string) (*ConnectionConfig, error) {
 		config.Servers = append(config.Servers, tempAddr)
 	}
 	config.ServiceName = strings.Trim(u.Path, "/")
+	seenAllowedLogonVersion := false
 	for key, val := range q {
 		switch strings.ToUpper(key) {
+		case "SQLNET.ALLOWED_LOGON_VERSION_CLIENT":
+			if seenAllowedLogonVersion || len(val) != 1 {
+				return nil, errors.New("SQLNET.ALLOWED_LOGON_VERSION_CLIENT must be specified at most once")
+			}
+			seenAllowedLogonVersion = true
+			normalized, err := NormalizeAllowedLogonVersion(val[0])
+			if err != nil {
+				return nil, err
+			}
+			config.AllowedLogonVersion = normalized
 		case "CID":
 			config.Cid = val[0]
 		case "CONNSTR":

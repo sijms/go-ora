@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sijms/go-ora/v3/configurations"
 	"github.com/sijms/go-ora/v3/network"
 	"github.com/sijms/go-ora/v3/network/security"
 )
@@ -40,6 +41,51 @@ type AuthObject struct {
 	VerifierType int
 	tcpNego      *TCPNego
 	conn         *Connection
+}
+
+const (
+	minPBKDF2VgenCount = 4096
+	minPBKDF2SderCount = 3
+	maxPBKDF2Count     = 1000000
+)
+
+func hasServerCompileTimeCap(tcpNego *TCPNego, idx int, bit byte) bool {
+	return tcpNego != nil && len(tcpNego.ServerCompileTimeCaps) > idx && tcpNego.ServerCompileTimeCaps[idx]&bit != 0
+}
+
+func validateAllowedLogonVersion(allowedVersion string, verifierType int, tcpNego *TCPNego) error {
+	if allowedVersion != "" {
+		normalized, err := configurations.NormalizeAllowedLogonVersion(allowedVersion)
+		if err != nil {
+			return network.NewOracleError(28040)
+		}
+		allowedVersion = normalized
+	}
+	has12cCap := hasServerCompileTimeCap(tcpNego, 4, 32)
+	switch allowedVersion {
+	case "", "8", "9", "10":
+		if verifierType == 18453 && !has12cCap {
+			return network.NewOracleError(28041)
+		}
+		return nil
+	case "11":
+		if verifierType == 6949 || (verifierType == 18453 && has12cCap) {
+			return nil
+		}
+		return network.NewOracleError(28040)
+	case "12":
+		if (verifierType == 6949 && hasServerCompileTimeCap(tcpNego, 4, 2)) || (verifierType == 18453 && has12cCap) {
+			return nil
+		}
+		return network.NewOracleError(28040)
+	case "12a":
+		if verifierType == 18453 && has12cCap {
+			return nil
+		}
+		return network.NewOracleError(28040)
+	default:
+		return network.NewOracleError(28040)
+	}
 }
 
 // create authentication object through reading data from network
@@ -83,30 +129,34 @@ func (obj *AuthObject) read() error {
 					}
 				} else if bytes.Equal(key, []byte("AUTH_PBKDF2_CSK_SALT")) {
 					if len(obj.pbkdf2ChkSalt) == 0 {
-						obj.pbkdf2ChkSalt = string(val)
-						if len(obj.pbkdf2ChkSalt) != 32 {
+						cskSalt := string(val)
+						decoded, err := hex.DecodeString(cskSalt)
+						if len(cskSalt) != 32 || err != nil || len(decoded) != 16 {
 							return network.NewOracleError(28041)
 						}
+						obj.pbkdf2ChkSalt = cskSalt
 					}
 				} else if bytes.Equal(key, []byte("AUTH_PBKDF2_VGEN_COUNT")) {
 					if obj.pbkdf2VgenCount == 0 {
-						obj.pbkdf2VgenCount, err = strconv.Atoi(string(val))
-						if err != nil {
+						vgenCount, err := strconv.Atoi(string(val))
+						if err != nil || vgenCount > maxPBKDF2Count {
 							return network.NewOracleError(28041)
 						}
-						if obj.pbkdf2VgenCount < 4096 || obj.pbkdf2VgenCount > 100000000 {
-							obj.pbkdf2VgenCount = 4096
+						if vgenCount < minPBKDF2VgenCount {
+							vgenCount = minPBKDF2VgenCount
 						}
+						obj.pbkdf2VgenCount = vgenCount
 					}
 				} else if bytes.Equal(key, []byte("AUTH_PBKDF2_SDER_COUNT")) {
-					obj.pbkdf2SderCount, err = strconv.Atoi(string(val))
 					if obj.pbkdf2SderCount == 0 {
-						if err != nil {
+						sderCount, err := strconv.Atoi(string(val))
+						if err != nil || sderCount > maxPBKDF2Count {
 							return network.NewOracleError(28041)
 						}
-						if obj.pbkdf2SderCount < 3 || obj.pbkdf2SderCount > 100000000 {
-							obj.pbkdf2SderCount = 3
+						if sderCount < minPBKDF2SderCount {
+							sderCount = minPBKDF2SderCount
 						}
+						obj.pbkdf2SderCount = sderCount
 					}
 				}
 			}
@@ -144,26 +194,46 @@ func (obj *AuthObject) read() error {
 	if len(obj.EServerSessKey) != 64 && len(obj.EServerSessKey) != 96 {
 		return errors.New("session key should be either 64, 96 bytes long")
 	}
+	var username, password, allowedLogonVersion string
+	if obj.conn != nil && obj.conn.connOption != nil {
+		username = obj.conn.connOption.UserID
+		password = obj.conn.connOption.Password
+		allowedLogonVersion = obj.conn.connOption.AllowedLogonVersion
+	}
+	if err := validateAllowedLogonVersion(allowedLogonVersion, obj.VerifierType, obj.tcpNego); err != nil {
+		return err
+	}
+	if obj.VerifierType != 2361 && obj.VerifierType != 6949 && obj.VerifierType != 18453 {
+		return errors.New("unsupported verifier type")
+	}
+	if hasServerCompileTimeCap(obj.tcpNego, 4, 32) || obj.VerifierType == 18453 {
+		decodedCSKSalt, err := hex.DecodeString(obj.pbkdf2ChkSalt)
+		if len(obj.pbkdf2ChkSalt) != 32 || err != nil || len(decodedCSKSalt) != 16 {
+			return network.NewOracleError(28041)
+		}
+		if obj.pbkdf2SderCount == 0 {
+			obj.pbkdf2SderCount = minPBKDF2SderCount
+		}
+	}
 	var key []byte
 	var speedyKey []byte
 	padding := false
 	var err error
 
 	if obj.VerifierType == 2361 {
-		key, err = getKeyFromUserNameAndPassword(obj.conn.connOption.UserID, obj.conn.connOption.Password)
+		key, err = getKeyFromUserNameAndPassword(username, password)
 		if err != nil {
 			return err
 		}
 	} else if obj.VerifierType == 6949 {
-
-		if obj.tcpNego.ServerCompileTimeCaps[4]&2 == 0 {
+		if !hasServerCompileTimeCap(obj.tcpNego, 4, 2) {
 			padding = true
 		}
 		result, err := hex.DecodeString(obj.Salt)
 		if err != nil {
 			return err
 		}
-		result = append([]byte(obj.conn.connOption.Password), result...)
+		result = append([]byte(password), result...)
 		hash := sha1.New()
 		_, err = hash.Write(result)
 		if err != nil {
@@ -172,12 +242,15 @@ func (obj *AuthObject) read() error {
 		key = hash.Sum(nil)           // 20 byte key
 		key = append(key, 0, 0, 0, 0) // 24 byte key
 	} else if obj.VerifierType == 18453 {
+		if obj.pbkdf2VgenCount == 0 {
+			obj.pbkdf2VgenCount = minPBKDF2VgenCount
+		}
 		salt, err := hex.DecodeString(obj.Salt)
-		if err != nil {
-			return err
+		if err != nil || len(salt) == 0 {
+			return network.NewOracleError(28041)
 		}
 		message := append(salt, []byte("AUTH_PBKDF2_SPEEDY_KEY")...)
-		speedyKey = generateSpeedyKey(message, []byte(obj.conn.connOption.Password), obj.pbkdf2VgenCount)
+		speedyKey = generateSpeedyKey(message, []byte(password), obj.pbkdf2VgenCount)
 
 		buffer := append(speedyKey, salt...)
 		hash := sha512.New()
@@ -222,7 +295,7 @@ func (obj *AuthObject) read() error {
 		padding = true
 	}
 	// encrypt the password
-	obj.EPassword, err = encryptPassword([]byte(obj.conn.connOption.Password), obj.conn.newKey, true)
+	obj.EPassword, err = encryptPassword([]byte(password), obj.conn.newKey, true)
 	if err != nil {
 		return err
 	}
@@ -501,8 +574,7 @@ func (obj *AuthObject) generatePasswordEncKey() ([]byte, error) {
 	key2 := obj.ClientSessKey
 	start := 16
 
-	logonCompatibility := obj.tcpNego.ServerCompileTimeCaps[4]
-	if logonCompatibility&32 != 0 {
+	if hasServerCompileTimeCap(obj.tcpNego, 4, 32) {
 		var keyBuffer string
 		var retKeyLen int
 		switch obj.VerifierType {

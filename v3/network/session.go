@@ -488,11 +488,17 @@ func (session *Session) BreakConnection() error {
 	// }
 }
 
+const maxRedirectHops = 5
+
 // Connect perform network connection on address:port
 // check if the client need to use SSL
 // then send connect packet to the server and
 // receive either accept, redirect or refuse packet
 func (session *Session) Connect(ctx context.Context) error {
+	return session.connect(ctx, 0)
+}
+
+func (session *Session) connect(ctx context.Context, redirectHops int) error {
 	connOption := session.Context.connConfig
 	session.ResetBuffer()
 	session.Disconnect()
@@ -590,13 +596,18 @@ func (session *Session) Connect(ctx context.Context) error {
 	}
 	if redirectPacket, ok := pck.(*RedirectPacket); ok {
 		session.tracer.Print("Redirect")
+		if redirectHops >= maxRedirectHops {
+			session.Disconnect()
+			return errors.New("exceeded maximum listener redirect hops")
+		}
 		err = session.Context.connConfig.UpdateDatabaseInfoForRedirect(redirectPacket.redirectAddr, redirectPacket.reconnectData)
 		if err != nil {
+			session.Disconnect()
 			return err
 		}
 		session.Context.connConfig.ResetServerIndex()
 		session.Context.isRedirect = true
-		return session.Connect(ctx)
+		return session.connect(ctx, redirectHops+1)
 	}
 	if refusePacket, ok := pck.(*RefusePacket); ok {
 		refusePacket.extractErrCode()
@@ -612,7 +623,7 @@ func (session *Session) Connect(ctx context.Context) error {
 			session.Disconnect()
 			return refusePacket.Err
 		}
-		return session.Connect(ctx)
+		return session.connect(ctx, redirectHops)
 	}
 	return errors.New("connection refused by the server due to unknown reason")
 }

@@ -9,6 +9,7 @@ import (
 	"os"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	go_ora "github.com/sijms/go-ora/v3"
 )
@@ -178,5 +179,56 @@ func TestTransaction_AFailedRollbackIsNotCommittedWhenTheConnectionCloses(t *tes
 	}
 	if n := txTestRows(t, check); n != 0 {
 		t.Fatalf("the transaction whose rollback failed was committed when its connection closed (%d row)", n)
+	}
+}
+
+// A statement that the server completes before it sees the break leaves the break unanswered. Its answer belongs to the
+// cancelled call: read by the next round trip it cancels the close of the cursor, which then stays open on the server,
+// or the next statement.
+func TestCancel_AfterTheServerCompletedTheCallDoesNotReachTheNextCall(t *testing.T) {
+	db, err := newDbConnection()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if db == nil {
+		t.Skip("ORACLE_DSN is not set")
+	}
+	defer func() { _ = db.Close() }()
+	db.SetMaxOpenConns(1)
+	openCursors := func() int {
+		t.Helper()
+		var n int
+		err := db.QueryRow(`SELECT M.VALUE FROM V$MYSTAT M JOIN V$STATNAME S ON S.STATISTIC# = M.STATISTIC#
+			WHERE S.NAME = 'opened cursors current'`).Scan(&n)
+		if err != nil {
+			t.Fatalf("open cursors: %v", err)
+		}
+		return n
+	}
+
+	before := openCursors()
+	const iterations = 200
+	cancelled := 0
+	for i := 0; i < iterations; i++ {
+		ctx, cancel := context.WithCancel(context.Background())
+		timer := time.AfterFunc(time.Duration(i%10)*20*time.Microsecond, cancel)
+		_, err = db.ExecContext(ctx, `BEGIN NULL; END;`)
+		if ctx.Err() != nil {
+			cancelled++
+		} else if err != nil {
+			t.Fatalf("iteration %d: %v", i, err)
+		}
+		timer.Stop()
+		cancel()
+		var n int
+		if err = db.QueryRow(`SELECT 1 FROM DUAL`).Scan(&n); err != nil {
+			t.Fatalf("iteration %d: statement after a cancelled call: %v", i, err)
+		}
+	}
+	if cancelled == 0 {
+		t.Skip("no call was cancelled before it returned")
+	}
+	if after := openCursors(); after > before+5 {
+		t.Errorf("%d cancelled calls left %d cursors open", cancelled, after-before)
 	}
 }

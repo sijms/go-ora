@@ -57,6 +57,8 @@ type Session struct {
 	states            []SessionState
 	StrConv           converters.IStringConverter
 	breakConn         bool
+	breakPending      bool                            // a break was sent and the server has not answered it
+	watchers          map[chan struct{}]chan struct{} // closed when the watcher of a context has ended
 	Connected         bool
 	SSL               struct {
 		CertificateRequest []*x509.CertificateRequest
@@ -190,8 +192,16 @@ func (session *Session) StartContext(ctx context.Context) chan struct{} {
 	//session.oldCtx = session.ctx
 	//session.ctx = ctx
 	done := make(chan struct{})
+	ended := make(chan struct{})
+	session.mu.Lock()
+	if session.watchers == nil {
+		session.watchers = make(map[chan struct{}]chan struct{})
+	}
+	session.watchers[done] = ended
+	session.mu.Unlock()
 	//session.doneContext = append(session.doneContext, done)
 	go func(idone chan struct{}, mu *sync.Mutex) {
+		defer close(ended)
 		var err error
 		mu.Lock()
 		tracer := session.tracer
@@ -224,9 +234,28 @@ func (session *Session) StartContext(ctx context.Context) chan struct{} {
 	return done
 }
 
+// EndContext ends the watcher started by StartContext. The watcher may have sent a break that the server did not see
+// before it completed the call. The server answers such a break on its own, so the answer is read here: otherwise the
+// next call on the connection takes it for its own and fails with ORA-01013.
 func (session *Session) EndContext(done chan struct{}) {
 	if done != nil {
 		close(done)
+		session.mu.Lock()
+		ended := session.watchers[done]
+		delete(session.watchers, done)
+		session.mu.Unlock()
+		if ended != nil {
+			<-ended
+		}
+		session.mu.Lock()
+		pending := session.breakPending && session.reader != nil && (session.conn != nil || session.sslConn != nil)
+		session.mu.Unlock()
+		if pending {
+			if err := session.readBreakAnswer(); err != nil {
+				session.tracer.Print("Read Break Answer With Error: ", err)
+				session.Disconnect()
+			}
+		}
 	}
 }
 
@@ -436,6 +465,10 @@ func (session *Session) IsBreak() bool {
 // BreakConnection elicit connection break to cancel the current operation
 func (session *Session) BreakConnection() error {
 	session.tracer.Print("Break Connection")
+	// Set before the break is sent: its answer can arrive before the send returns here.
+	session.mu.Lock()
+	session.breakPending = true
+	session.mu.Unlock()
 	var err error
 	// first discard remaining bytes
 	// if session.remainingBytes > 0 {
@@ -721,7 +754,25 @@ func (session *Session) sendReset() error {
 	return nil
 }
 
+// readBreakAnswer reads the marker and the ORA-01013 response to a break sent after the call was complete.
+func (session *Session) readBreakAnswer() error {
+	pck, err := session.readPacket()
+	if err != nil {
+		return err
+	}
+	if _, ok := pck.(*MarkerPacket); !ok {
+		return errors.New("break recovery: marker packet not received")
+	}
+	err = session.processMarker()
+	session.resetRead()
+	session.ResetBreak()
+	return err
+}
+
 func (session *Session) processMarker() error {
+	session.mu.Lock()
+	session.breakPending = false
+	session.mu.Unlock()
 	err := session.sendReset()
 	if err != nil {
 		return err

@@ -3,7 +3,6 @@ package go_ora_test
 import (
 	"database/sql"
 	"fmt"
-	"log"
 	"math"
 	"os"
 	"testing"
@@ -12,25 +11,26 @@ import (
 	"github.com/sijms/go-ora/converters"
 )
 
-var conn *sql.DB
-
-func TestMain(m *testing.M) {
-	var err error
+func openTestDB(t *testing.T) *sql.DB {
+	t.Helper()
 	connStr := os.Getenv("GOORA_TESTDB")
 	if connStr == "" {
-		log.Fatal(fmt.Errorf("Provide  oracle server url in environment variable GOORA_TESTDB"))
+		t.Skip("GOORA_TESTDB is not set")
 	}
-	conn, err = sql.Open("oracle", connStr)
+	conn, err := sql.Open("oracle", connStr)
 	if err != nil {
-		log.Fatal("cannot connect to db:", err)
+		t.Fatal(err)
 	}
-	rc := m.Run()
-
-	conn.Close()
-	os.Exit(rc)
+	t.Cleanup(func() {
+		if err := conn.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return conn
 }
 
 func TestSelectBindFloat(t *testing.T) {
+	conn := openTestDB(t)
 	for _, tt := range converters.TestFloatValue {
 		t.Run(tt.SelectText, func(t *testing.T) {
 			query := fmt.Sprintf("select :1 N from dual")
@@ -75,6 +75,7 @@ func TestSelectBindFloat(t *testing.T) {
 }
 
 func TestSelectBindInt(t *testing.T) {
+	conn := openTestDB(t)
 	for _, tt := range converters.TestFloatValue {
 		if tt.IsInteger {
 			t.Run(tt.SelectText, func(t *testing.T) {
@@ -114,6 +115,7 @@ func TestSelectBindInt(t *testing.T) {
 }
 
 func TestSelectBindFloatAsInt(t *testing.T) {
+	conn := openTestDB(t)
 	for _, tt := range converters.TestFloatValue {
 		t.Run(tt.SelectText, func(t *testing.T) {
 			query := fmt.Sprintf("select :1 N from dual")
@@ -161,6 +163,7 @@ func TestSelectBindFloatAsInt(t *testing.T) {
 }
 
 func TestSelectBindIntAsFloat(t *testing.T) {
+	conn := openTestDB(t)
 	for _, tt := range converters.TestFloatValue {
 		if tt.IsInteger {
 			t.Run(tt.SelectText, func(t *testing.T) {

@@ -2,12 +2,12 @@ package main
 
 import (
 	"database/sql"
-	"database/sql/driver"
 	"flag"
 	"fmt"
-	go_ora "github.com/sijms/go-ora/v2"
 	"os"
 	"time"
+
+	go_ora "github.com/sijms/go-ora/v2"
 )
 
 type test2 struct {
@@ -19,7 +19,7 @@ type test2 struct {
 	Date  time.Time       `udt:"test_date"`
 }
 
-func createTable(conn *go_ora.Connection) error {
+func createTable(conn *sql.DB) error {
 	t := time.Now()
 	sqlText := `CREATE TABLE GOORA_TEMP_VISIT(
 	VISIT_ID	number(10)	NOT NULL,
@@ -30,80 +30,61 @@ func createTable(conn *go_ora.Connection) error {
 	if err != nil {
 		return err
 	}
-	fmt.Println("Finish create table GOORA_TEMP_VISIT :", time.Now().Sub(t))
+	fmt.Println("Finish create table GOORA_TEMP_VISIT :", time.Since(t))
 	return nil
 }
 
-func insertData(conn *go_ora.Connection) error {
+func insertData(conn *sql.DB) error {
 	t := time.Now()
-	index := 1
-	stmt := go_ora.NewStmt(`INSERT INTO GOORA_TEMP_VISIT(VISIT_ID, TEST_TYPE) VALUES(:1, :2)`, conn)
-	defer func() {
-		_ = stmt.Close()
-	}()
 	nameText := "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
-	for index = 1; index <= 1; index++ {
-		var test test2
-		test.Id = int64(index)
-		test.Name = &sql.NullString{String: nameText[:index], Valid: true}
-		test.Data1 = nameText
-		test.Data2 = nameText
-		test.Data3 = nameText
-		test.Date = time.Now()
-		_, err := stmt.Exec([]driver.Value{index, test})
-		if err != nil {
-			return err
-		}
+	const index = 1
+	var test test2
+	test.Id = int64(index)
+	test.Name = &sql.NullString{String: nameText[:index], Valid: true}
+	test.Data1 = nameText
+	test.Data2 = nameText
+	test.Data3 = nameText
+	test.Date = time.Now()
+	_, err := conn.Exec("INSERT INTO GOORA_TEMP_VISIT(VISIT_ID, TEST_TYPE) VALUES(:1, :2)", index, test)
+	if err != nil {
+		return err
 	}
-	fmt.Println("100 rows inserted: ", time.Now().Sub(t))
+	fmt.Println("1 row inserted: ", time.Since(t))
 	return nil
 }
 
-func outputPar(conn *go_ora.Connection) error {
+func outputPar(conn *sql.DB) error {
 	t := time.Now()
 	sqlText := `BEGIN 
 SELECT VISIT_ID, TEST_TYPE INTO :1, :2 FROM GOORA_TEMP_VISIT WHERE VISIT_ID = 1;
 END;`
-	stmt := go_ora.NewStmt(sqlText, conn)
-	defer func() {
-		err := stmt.Close()
-		if err != nil {
-			fmt.Println("Can't close stmt: ", err)
-		}
-	}()
 	var (
 		visitId int64
 		test    test2
 	)
-	_, err := stmt.Exec([]driver.Value{go_ora.Out{Dest: &visitId}, go_ora.Out{Dest: &test}})
+	_, err := conn.Exec(sqlText, go_ora.Out{Dest: &visitId}, go_ora.Out{Dest: &test})
 	if err != nil {
 		return err
 	}
 	fmt.Println("ID: ", visitId)
 	fmt.Println("Test: ", test)
 	fmt.Println("Test Name: ", test.Name)
-	fmt.Println("Finish query output par: ", time.Now().Sub(t))
+	fmt.Println("Finish query output par: ", time.Since(t))
 	return nil
 }
-func queryData(conn *go_ora.Connection) error {
+func queryData(conn *sql.DB) error {
 	t := time.Now()
-	stmt := go_ora.NewStmt("SELECT VISIT_ID, TEST_TYPE FROM GOORA_TEMP_VISIT", conn)
-	defer func() {
-		err := stmt.Close()
-		if err != nil {
-			fmt.Println("Can't close stmt: ", err)
-		}
-	}()
-	rows, err := stmt.Query_(nil)
+	rows, err := conn.Query("SELECT VISIT_ID, TEST_TYPE FROM GOORA_TEMP_VISIT")
 	if err != nil {
 		return err
 	}
+	defer rows.Close()
 	var (
 		visitID int64
 		test    test2
 		count   int
 	)
-	for rows.Next_() {
+	for rows.Next() {
 		err = rows.Scan(&visitID, &test)
 		if err != nil {
 			return err
@@ -119,21 +100,21 @@ func queryData(conn *go_ora.Connection) error {
 	if rows.Err() != nil {
 		return rows.Err()
 	}
-	fmt.Printf("Finish query %d rows: %v\n", count, time.Now().Sub(t))
+	fmt.Printf("Finish query %d rows: %v\n", count, time.Since(t))
 	return nil
 }
 
-func dropTable(conn *go_ora.Connection) error {
+func dropTable(conn *sql.DB) error {
 	t := time.Now()
 	_, err := conn.Exec("drop table GOORA_TEMP_VISIT purge")
 	if err != nil {
 		return err
 	}
-	fmt.Println("Finish drop table: ", time.Now().Sub(t))
+	fmt.Println("Finish drop table: ", time.Since(t))
 	return nil
 }
 
-func createUDT(conn *go_ora.Connection) error {
+func createUDT(conn *sql.DB) error {
 	t := time.Now()
 	sqlText := `create or replace TYPE UDTPAR_TYPE IS OBJECT 
 (
@@ -144,29 +125,21 @@ func createUDT(conn *go_ora.Connection) error {
 	TEST_DATA3 VARCHAR2(200),
 	TEST_DATE DATE
 )`
-	stmt := go_ora.NewStmt(sqlText, conn)
-	defer func() {
-		_ = stmt.Close()
-	}()
-	_, err := stmt.Exec(nil)
+	_, err := conn.Exec(sqlText)
 	if err != nil {
 		return err
 	}
-	fmt.Println("Finish create UDT: ", time.Now().Sub(t))
+	fmt.Println("Finish create UDT: ", time.Since(t))
 	return nil
 }
 
-func dropUDT(conn *go_ora.Connection) error {
+func dropUDT(conn *sql.DB) error {
 	t := time.Now()
-	stmt := go_ora.NewStmt("drop type UDTPAR_TYPE", conn)
-	defer func() {
-		_ = stmt.Close()
-	}()
-	_, err := stmt.Exec(nil)
+	_, err := conn.Exec("drop type UDTPAR_TYPE")
 	if err != nil {
 		return err
 	}
-	fmt.Println("Finish drop UDT: ", time.Now().Sub(t))
+	fmt.Println("Finish drop UDT: ", time.Since(t))
 	return nil
 }
 
@@ -199,14 +172,7 @@ func main() {
 		usage()
 		os.Exit(1)
 	}
-	fmt.Println("Connection string: ", connStr)
-	conn, err := go_ora.NewConnection(connStr, nil)
-	if err != nil {
-		fmt.Println("Can't open driver", err)
-		return
-	}
-
-	err = conn.Open()
+	conn, err := sql.Open("oracle", connStr)
 	if err != nil {
 		fmt.Println("Can't open connection", err)
 		return
@@ -232,6 +198,7 @@ func main() {
 	err = createTable(conn)
 	if err != nil {
 		fmt.Println("Can't create table: ", err)
+		return
 	}
 	defer func() {
 		err = dropTable(conn)
@@ -239,7 +206,7 @@ func main() {
 			fmt.Println("Can't drop table: ", err)
 		}
 	}()
-	err = conn.RegisterType("UDTPAR_TYPE", "", test2{})
+	err = go_ora.RegisterType(conn, "UDTPAR_TYPE", "", test2{})
 	if err != nil {
 		fmt.Println("Can't register UDT: ", err)
 		return

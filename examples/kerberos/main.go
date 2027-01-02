@@ -8,8 +8,6 @@ import (
 	"log"
 	"os"
 
-	"C" // Import cgo to avoid project-wide go fmt failures.
-
 	"github.com/jcmturner/gokrb5/v8/client"
 	"github.com/jcmturner/gokrb5/v8/config"
 	"github.com/jcmturner/gokrb5/v8/credentials"

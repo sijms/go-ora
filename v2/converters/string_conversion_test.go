@@ -63,6 +63,9 @@ func TestRomanNumeralSupportedCharsets(t *testing.T) {
 				t.Errorf("Decode = %q; want Ⅱ", back)
 			}
 		})
+	}
+}
+
 func TestUnrepresentableCharacterReplacement(t *testing.T) {
 	tests := []struct {
 		name string

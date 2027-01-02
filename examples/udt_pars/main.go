@@ -72,13 +72,17 @@ END;`
 	fmt.Println("Finish query output par: ", time.Since(t))
 	return nil
 }
-func queryData(conn *sql.DB) error {
+func queryData(conn *sql.DB) (err error) {
 	t := time.Now()
 	rows, err := conn.Query("SELECT VISIT_ID, TEST_TYPE FROM GOORA_TEMP_VISIT")
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() {
+		if closeErr := rows.Close(); err == nil {
+			err = closeErr
+		}
+	}()
 	var (
 		visitID int64
 		test    test2

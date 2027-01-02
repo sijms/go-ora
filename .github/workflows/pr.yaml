@@ -12,10 +12,10 @@ jobs:
         go-version: [ '1.19.x','1.20.x' ]
 
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
 
       - name: Setup Go ${{ matrix.go-version }}
-        uses: actions/setup-go@v4
+        uses: actions/setup-go@v7
         with:
           go-version: ${{ matrix.go-version }}
       
@@ -26,22 +26,21 @@ jobs:
         run: go build ./...
 
       - name: test
-        run: go test
+        run: go test ./...
 
   # https://github.com/golangci/golangci-lint-action
   golangci:
     name: lint
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/setup-go@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version: '1.20.x'
 
-      - uses: actions/checkout@v3
-
       - name: golangci-lint
-        uses: golangci/golangci-lint-action@v3
+        uses: golangci/golangci-lint-action@v10
         with:
-          version: latest
+          version: v2.16
           only-new-issues: true
 
